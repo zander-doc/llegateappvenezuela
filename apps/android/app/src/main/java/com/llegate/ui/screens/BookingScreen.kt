@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -82,8 +83,10 @@ import com.llegate.model.LocationPoint
 import com.llegate.model.PaymentMethod
 import com.llegate.model.PriceEstimate
 import com.llegate.model.ServiceType
-import com.llegate.ui.components.LeafletDarkMapView
+import com.llegate.ui.components.LlegateMapStyle
+import com.llegate.ui.components.NativeRideMapView
 import com.llegate.ui.components.SpeedStripes
+import com.llegate.ui.components.VehicleCategorySelector
 import com.llegate.ui.theme.Asphalt600
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt800
@@ -119,7 +122,13 @@ fun RequestRideScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    BackHandler {
+    var isMapExpanded by remember { mutableStateOf(false) }
+    var currentMapStyle by remember { mutableStateOf(LlegateMapStyle.DARK) }
+
+    BackHandler(enabled = isMapExpanded) {
+        isMapExpanded = false
+    }
+    BackHandler(enabled = !isMapExpanded) {
         viewModel.navigateToHome()
     }
 
@@ -178,7 +187,9 @@ fun RequestRideScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = { viewModel.navigateToHome() },
+                        onClick = {
+                            if (isMapExpanded) isMapExpanded = false else viewModel.navigateToHome()
+                        },
                         modifier = Modifier.testTag("booking_back_button")
                     ) {
                         Icon(
@@ -587,33 +598,39 @@ fun RequestRideScreen(
             }
 
             // 2. Live dark map with road route and destination selection.
-            item {
-                Column {
-                    LeafletDarkMapView(
-                        uiState = uiState,
-                        viewModel = viewModel,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(240.dp)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Distancia calculada: ~${currentEstimate.distanceKm} km",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Stone400
+            if (!isMapExpanded) {
+                item(key = "booking_route_map") {
+                    Column {
+                        NativeRideMapView(
+                            uiState = uiState,
+                            viewModel = viewModel,
+                            currentMapStyle = currentMapStyle,
+                            onMapStyleSelected = { currentMapStyle = it },
+                            isExpanded = false,
+                            onExpandToggle = { isMapExpanded = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(240.dp)
                         )
-                        Text(
-                            text = "Tiempo estimado: ~${currentEstimate.etaMinutes} min",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = RacingYellow500
-                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Distancia calculada: ~${currentEstimate.distanceKm} km",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Stone400
+                            )
+                            Text(
+                                text = "Tiempo estimado: ~${currentEstimate.etaMinutes} min",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = RacingYellow500
+                            )
+                        }
                     }
                 }
             }
@@ -719,6 +736,21 @@ fun RequestRideScreen(
                 }
             }
 
+            // Categorías filtradas por servicio: una moto nunca hereda una tarifa de carro.
+            if (uiState.selectedService != ServiceType.DELIVERY) {
+                item {
+                    VehicleCategorySelector(
+                        serviceType = uiState.selectedService,
+                        selectedCategoryId = uiState.selectedVehicleCategoryId,
+                        bcvExchangeRate = uiState.bcvExchangeRate,
+                        onCategorySelected = viewModel::selectVehicleCategory,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("booking_vehicle_category_selector")
+                    )
+                }
+            }
+
             // 6. PAYMENT METHODS
             item {
                 Column {
@@ -760,6 +792,28 @@ fun RequestRideScreen(
                 }
             }
 
+        }
+    }
+
+    if (isMapExpanded) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Asphalt950)
+                .safeDrawingPadding()
+                .testTag("booking_fullscreen_map")
+        ) {
+            NativeRideMapView(
+                uiState = uiState,
+                viewModel = viewModel,
+                currentMapStyle = currentMapStyle,
+                onMapStyleSelected = { currentMapStyle = it },
+                isExpanded = true,
+                onExpandToggle = { isMapExpanded = false },
+                enableDestinationSelection = true,
+                followUserLocation = true,
+                modifier = Modifier.fillMaxSize()
+            )
         }
     }
 

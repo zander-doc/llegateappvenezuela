@@ -89,11 +89,14 @@ data class UpcomingService(
 )
 
 data class AutomotivePartner(
+    val id: String,
+    val slug: String,
     val name: String,
     val category: String,
     val location: String,
-    val benefit: String,
-    val description: String
+    val benefit: String?,
+    val description: String?,
+    val verified: Boolean = false
 )
 
 data class LocationPoint(
@@ -110,6 +113,16 @@ data class LocationPoint(
         get() = lat != 0.0 || lng != 0.0
 }
 
+/** Última lectura válida del GPS, publicada para el mapa y las tarjetas informativas. */
+data class GpsLocation(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Float,
+    val speedMetersPerSecond: Float? = null,
+    val bearingDegrees: Float? = null,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
 data class PriceEstimate(
     val serviceType: ServiceType,
     val distanceKm: Double,
@@ -124,9 +137,41 @@ data class VehicleCategory(
     val description: String,
     val priceUsd: Double,
     val tag: String? = null,
-    val icon: String
+    val icon: String,
+    val serviceType: ServiceType = ServiceType.CAR
 )
 
+/** Categorías de moto separadas de las de carro para no mezclar tarifas ni vehículos. */
+val MOTO_CATEGORIES = listOf(
+    VehicleCategory(
+        id = "moto_standard",
+        title = "Moto Estándar",
+        description = "Un viaje rápido y económico con piloto verificado y casco.",
+        priceUsd = 1.50,
+        tag = "Económica",
+        icon = "MOTO",
+        serviceType = ServiceType.MOTO
+    ),
+    VehicleCategory(
+        id = "moto_express",
+        title = "Moto Express",
+        description = "Prioridad de salida para moverte más rápido en horas pico.",
+        priceUsd = 2.00,
+        tag = "Más rápida",
+        icon = "EXP",
+        serviceType = ServiceType.MOTO
+    ),
+    VehicleCategory(
+        id = "moto_confort",
+        title = "Moto Confort",
+        description = "Motocicleta de mayor comodidad y chaleco reflectivo.",
+        priceUsd = 2.50,
+        icon = "PLUS",
+        serviceType = ServiceType.MOTO
+    )
+)
+
+/** Categorías de carro; se conservan las cuatro tarifas existentes. */
 val VEHICLE_CATEGORIES = listOf(
     VehicleCategory(
         id = "car_vip",
@@ -159,6 +204,15 @@ val VEHICLE_CATEGORIES = listOf(
         icon = "⚡"
     )
 )
+
+fun vehicleCategoriesFor(serviceType: ServiceType): List<VehicleCategory> = when (serviceType) {
+    ServiceType.MOTO -> MOTO_CATEGORIES
+    ServiceType.CAR -> VEHICLE_CATEGORIES
+    ServiceType.DELIVERY -> emptyList()
+}
+
+fun defaultVehicleCategoryId(serviceType: ServiceType): String? =
+    vehicleCategoriesFor(serviceType).firstOrNull()?.id
 
 enum class PaymentMethod(
     val title: String,

@@ -5,11 +5,17 @@ import android.content.pm.PackageManager
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -21,16 +27,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.llegate.R
+import com.llegate.model.DemoPilot
+import com.llegate.model.GpsLocation
 import com.llegate.model.LocationPoint
-import com.llegate.ui.theme.Asphalt950
+import com.llegate.model.ServiceType
+import com.llegate.ui.theme.Asphalt900
+import com.llegate.ui.theme.RacingYellow500
 import com.llegate.ui.theme.Stone100
 import com.mapbox.android.gestures.MoveGestureDetector
 import com.mapbox.geojson.Feature
@@ -43,6 +55,7 @@ import com.mapbox.maps.MapboxMap
 import com.mapbox.maps.MapView
 import com.mapbox.maps.Style
 import com.mapbox.maps.extension.style.layers.addLayer
+import com.mapbox.maps.extension.style.layers.generated.circleLayer
 import com.mapbox.maps.extension.style.layers.generated.lineLayer
 import com.mapbox.maps.extension.style.layers.properties.generated.LineCap
 import com.mapbox.maps.extension.style.layers.properties.generated.LineJoin
@@ -50,11 +63,16 @@ import com.mapbox.maps.extension.style.sources.addSource
 import com.mapbox.maps.extension.style.sources.generated.GeoJsonSource
 import com.mapbox.maps.extension.style.sources.generated.geoJsonSource
 import com.mapbox.maps.extension.style.sources.getSourceAs
+import com.mapbox.maps.plugin.animation.MapAnimationOptions
+import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.animation.flyTo
+import com.mapbox.maps.plugin.gestures.OnMapClickListener
 import com.mapbox.maps.plugin.gestures.OnMoveListener
+import com.mapbox.maps.plugin.gestures.addOnMapClickListener
 import com.mapbox.maps.plugin.gestures.gestures
-import com.mapbox.maps.plugin.locationcomponent.OnIndicatorPositionChangedListener
+import com.mapbox.maps.plugin.gestures.removeOnMapClickListener
 import com.mapbox.maps.plugin.locationcomponent.location
+import com.mapbox.maps.plugin.scalebar.scalebar
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
@@ -68,9 +86,18 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.math.abs
 
 private const val ROUTE_SOURCE_ID = "llegate-route-source"
 private const val ROUTE_LAYER_ID = "llegate-route-layer"
+private const val DESTINATION_SOURCE_ID = "llegate-destination-source"
+private const val DESTINATION_LAYER_ID = "llegate-destination-layer"
+private const val DRIVER_SOURCE_ID = "llegate-driver-source"
+private const val DRIVER_HALO_LAYER_ID = "llegate-driver-halo-layer"
+private const val DRIVER_LAYER_ID = "llegate-driver-layer"
+private fun demoDriverSourceId(serviceType: ServiceType) =
+    "llegate-demo-${serviceType.name.lowercase()}-source"
+
 private val routeHttpClient = OkHttpClient.Builder()
     .connectTimeout(8, TimeUnit.SECONDS)
     .readTimeout(12, TimeUnit.SECONDS)
@@ -120,6 +147,90 @@ private fun installRouteLayer(style: Style) {
             lineJoin(LineJoin.ROUND)
             lineOpacity(0.92)
         }
+    )
+    style.addSource(
+        geoJsonSource(DESTINATION_SOURCE_ID) {
+            featureCollection(FeatureCollection.fromFeatures(emptyArray()))
+        }
+    )
+    style.addLayer(
+        circleLayer(DESTINATION_LAYER_ID, DESTINATION_SOURCE_ID) {
+            circleColor("#FF3B30")
+            circleRadius(9.0)
+            circleStrokeColor("#FFFFFF")
+            circleStrokeWidth(3.0)
+        }
+    )
+    style.addSource(
+        geoJsonSource(DRIVER_SOURCE_ID) {
+            featureCollection(FeatureCollection.fromFeatures(emptyArray()))
+        }
+    )
+    style.addLayer(
+        circleLayer(DRIVER_HALO_LAYER_ID, DRIVER_SOURCE_ID) {
+            circleColor("#FFD200")
+            circleRadius(18.0)
+            circleOpacity(0.22)
+        }
+    )
+    style.addLayer(
+        circleLayer(DRIVER_LAYER_ID, DRIVER_SOURCE_ID) {
+            circleColor("#FFD200")
+            circleRadius(8.0)
+            circleStrokeColor("#FFFFFF")
+            circleStrokeWidth(3.0)
+        }
+    )
+    ServiceType.values().forEach { serviceType ->
+        val sourceId = demoDriverSourceId(serviceType)
+        style.addSource(
+            geoJsonSource(sourceId) {
+                featureCollection(FeatureCollection.fromFeatures(emptyArray()))
+            }
+        )
+        style.addLayer(
+            circleLayer("$sourceId-layer", sourceId) {
+                circleColor(demoDriverColor(serviceType))
+                circleRadius(9.0)
+                circleStrokeColor("#FFFFFF")
+                circleStrokeWidth(2.5)
+                circleOpacity(0.96)
+            }
+        )
+    }
+}
+
+private fun demoDriverColor(serviceType: ServiceType): String = when (serviceType) {
+    ServiceType.MOTO -> "#FFD200"
+    ServiceType.CAR -> "#38BDF8"
+    ServiceType.DELIVERY -> "#4ADE80"
+}
+
+private fun setMapboxDemoDrivers(mapboxMap: MapboxMap, pilots: List<DemoPilot>) {
+    val style = mapboxMap.style ?: return
+    ServiceType.values().forEach { serviceType ->
+        val source = style.getSourceAs<GeoJsonSource>(demoDriverSourceId(serviceType)) ?: return@forEach
+        val features = pilots
+            .filter { it.serviceType == serviceType }
+            .map { Feature.fromGeometry(Point.fromLngLat(it.location.lng, it.location.lat)) }
+            .toTypedArray()
+        source.featureCollection(FeatureCollection.fromFeatures(features))
+    }
+}
+
+private fun setMapboxDestination(mapboxMap: MapboxMap, destination: Point?) {
+    val source = mapboxMap.style?.getSourceAs<GeoJsonSource>(DESTINATION_SOURCE_ID) ?: return
+    source.featureCollection(
+        destination?.let { FeatureCollection.fromFeature(Feature.fromGeometry(it)) }
+            ?: FeatureCollection.fromFeatures(emptyArray())
+    )
+}
+
+private fun setMapboxDriver(mapboxMap: MapboxMap, driver: Point?) {
+    val source = mapboxMap.style?.getSourceAs<GeoJsonSource>(DRIVER_SOURCE_ID) ?: return
+    source.featureCollection(
+        driver?.let { FeatureCollection.fromFeature(Feature.fromGeometry(it)) }
+            ?: FeatureCollection.fromFeatures(emptyArray())
     )
 }
 
@@ -185,59 +296,53 @@ fun MapboxDarkMapScreen(
     onMapCenterChanged: (Point) -> Unit = {},
     onRouteDistanceChanged: (Double?) -> Unit = {},
     fitRouteRequest: Int = 0,
-    locationPermissionGranted: Boolean? = null
+    zoomInRequest: Int = 0,
+    zoomOutRequest: Int = 0,
+    locationPermissionGranted: Boolean? = null,
+    gpsLocation: GpsLocation? = null,
+    followUserLocation: Boolean = true,
+    onUserMovedMap: () -> Unit = {},
+    enableDestinationSelection: Boolean = false,
+    driverLocation: LocationPoint? = null,
+    demoPilots: List<DemoPilot> = emptyList(),
+    onFallbackToStreets: (() -> Unit)? = null
 ) {
     val accessToken = stringResource(R.string.mapbox_access_token)
-    if (accessToken.isBlank()) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(Asphalt950),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Configura MAPBOX_ACCESS_TOKEN para cargar Mapbox.",
-                color = Stone100,
-                modifier = Modifier.padding(24.dp)
-            )
-        }
-        return
-    }
-
     val context = LocalContext.current
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val lifecycleOwner = LocalLifecycleOwner.current
     var localLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ) == PackageManager.PERMISSION_GRANTED
+            ) == PackageManager.PERMISSION_GRANTED
         )
     }
     val hasLocationPermission = locationPermissionGranted ?: localLocationPermission
-    var hasCenteredOnUser by remember { mutableStateOf(false) }
     var isStyleLoaded by remember { mutableStateOf(false) }
     var isStyleLoading by remember { mutableStateOf(false) }
+    var mapboxLoadingError by remember { mutableStateOf(accessToken.isBlank()) }
+    var mapboxTileError by remember { mutableStateOf(false) }
+    var styleRetryRequest by remember { mutableStateOf(0) }
     var roadRoute by remember { mutableStateOf<RoadRoute?>(null) }
     var isRouteLoading by remember { mutableStateOf(false) }
     var lastFitRequest by remember { mutableStateOf(0) }
     val mapViewState = remember { mutableStateOf<MapView?>(null) }
     val currentOnMapCenterChanged by rememberUpdatedState(onMapCenterChanged)
     val currentOnRouteDistanceChanged by rememberUpdatedState(onRouteDistanceChanged)
+    val currentOnUserMovedMap by rememberUpdatedState(onUserMovedMap)
     val latestMapStyle by rememberUpdatedState(currentMapStyle)
     val latestOrigin by rememberUpdatedState(origin)
     val latestDestination by rememberUpdatedState(selectedDestination)
     val latestRoadRoute by rememberUpdatedState(roadRoute)
+    val latestDriverLocation by rememberUpdatedState(driverLocation)
+    val latestDemoPilots by rememberUpdatedState(demoPilots)
+    val destinationSelectionEnabled by rememberUpdatedState(enableDestinationSelection)
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         localLocationPermission =
-            permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-                permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+            permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
     }
 
     LaunchedEffect(locationPermissionGranted) {
@@ -251,38 +356,201 @@ fun MapboxDarkMapScreen(
         }
     }
 
-    AndroidView(
-        modifier = modifier,
-        factory = {
-            MapView(context).apply {
-                mapViewState.value = this
-                mapboxMap.setCamera(
-                    CameraOptions.Builder()
-                        .center(Point.fromLngLat(-67.4894, 10.0386))
-                        .zoom(14.5)
-                        .build()
-                )
+    Box(modifier = modifier) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = {
+                MapView(context).apply {
+                    isClickable = true
+                    isFocusable = true
+                    gestures.updateSettings {
+                        rotateEnabled = true
+                        pinchToZoomEnabled = true
+                        scrollEnabled = true
+                        pitchEnabled = true
+                        doubleTapToZoomInEnabled = true
+                        doubleTouchToZoomOutEnabled = true
+                        quickZoomEnabled = true
+                    }
+                    scalebar.updateSettings {
+                        enabled = false
+                    }
+                    mapViewState.value = this
+                    mapboxMap.setCamera(
+                        CameraOptions.Builder()
+                            .center(Point.fromLngLat(-67.4894, 10.0386))
+                            .zoom(14.5)
+                            .build()
+                    )
+                }
+            },
+            update = {}
+        )
+
+        if (!isStyleLoaded) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .testTag("map_style_loading"),
+                onClick = { if (mapboxLoadingError) styleRetryRequest += 1 },
+                shape = RoundedCornerShape(12.dp),
+                color = Asphalt900.copy(alpha = 0.94f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (mapboxLoadingError) {
+                        Text(
+                            text = "No cargó el mapa. Toca para reintentar.",
+                            color = Stone100,
+                            fontSize = 12.sp
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = RacingYellow500
+                        )
+                        Text(
+                            text = "Cargando mapa…",
+                            color = Stone100,
+                            modifier = Modifier.padding(start = 10.dp)
+                        )
+                    }
+                }
             }
-        },
-        update = {}
-    )
+        }
+
+        if (isStyleLoaded && mapboxTileError) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 180.dp, start = 16.dp, end = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = Asphalt900.copy(alpha = 0.96f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = "No cargaron algunas imágenes del mapa.",
+                        color = Stone100,
+                        fontSize = 12.sp
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { styleRetryRequest += 1 }) {
+                            Text("Reintentar")
+                        }
+                        if (currentMapStyle == LlegateMapStyle.SATELLITE &&
+                            onFallbackToStreets != null
+                        ) {
+                            TextButton(onClick = onFallbackToStreets) {
+                                Text("Usar Calles")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     val mapView = mapViewState.value
+
+    DisposableEffect(mapView, lifecycleOwner) {
+        if (mapView == null) {
+            onDispose {}
+        } else {
+            var isStarted = false
+            var isResumed = false
+            var isDestroyed = false
+
+            fun syncMapLifecycle() {
+                val state = lifecycleOwner.lifecycle.currentState
+                if (!isDestroyed && !isStarted && state.isAtLeast(Lifecycle.State.STARTED)) {
+                    mapView.onStart()
+                    isStarted = true
+                }
+                if (!isDestroyed && !isResumed && state.isAtLeast(Lifecycle.State.RESUMED)) {
+                    mapView.onResume()
+                    isResumed = true
+                }
+                if (isStarted && !state.isAtLeast(Lifecycle.State.STARTED)) {
+                    mapView.onStop()
+                    isStarted = false
+                }
+            }
+
+            val observer = LifecycleEventObserver { _, _ -> syncMapLifecycle() }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            // AndroidView puede crearse cuando la actividad ya está RESUMED.
+            // En ese caso no llegará ningún ON_START/ON_RESUM futuro al observador.
+            syncMapLifecycle()
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                if (!isDestroyed) {
+                    if (isStarted) mapView.onStop()
+                    mapView.onDestroy()
+                    isDestroyed = true
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(mapView, zoomInRequest) {
+        if (mapView == null || zoomInRequest <= 0) return@LaunchedEffect
+        val targetZoom = (mapView.mapboxMap.cameraState.zoom + 1.0).coerceAtMost(22.0)
+        mapView.mapboxMap.easeTo(
+            CameraOptions.Builder().zoom(targetZoom).build(),
+            MapAnimationOptions.Builder().duration(220L).build()
+        )
+    }
+
+    LaunchedEffect(mapView, zoomOutRequest) {
+        if (mapView == null || zoomOutRequest <= 0) return@LaunchedEffect
+        val targetZoom = (mapView.mapboxMap.cameraState.zoom - 1.0).coerceAtLeast(0.0)
+        mapView.mapboxMap.easeTo(
+            CameraOptions.Builder().zoom(targetZoom).build(),
+            MapAnimationOptions.Builder().duration(220L).build()
+        )
+    }
+
+    LaunchedEffect(mapView, gpsLocation, followUserLocation) {
+        if (mapView == null || !followUserLocation || gpsLocation == null) return@LaunchedEffect
+        val target = Point.fromLngLat(gpsLocation.longitude, gpsLocation.latitude)
+        val camera = mapView.mapboxMap.cameraState
+        val centerDelta = abs(camera.center.latitude() - target.latitude()) +
+            abs(camera.center.longitude() - target.longitude())
+        // Evita reiniciar una animación de 850 ms por cada lectura GPS cuando
+        // el usuario está quieto; solo se corrige la cámara si vale la pena.
+        if (centerDelta < 0.00004 && abs(camera.zoom - 16.2) < 0.05) return@LaunchedEffect
+        mapView.mapboxMap.flyTo(
+            CameraOptions.Builder()
+                .center(target)
+                .zoom(16.2)
+                .build(),
+            MapAnimationOptions.Builder().duration(850L).build()
+        )
+    }
+
     val originLat = origin?.lat
     val originLng = origin?.lng
     val destinationLat = selectedDestination?.lat
     val destinationLng = selectedDestination?.lng
 
-    LaunchedEffect(mapView, currentMapStyle) {
+    LaunchedEffect(mapView, currentMapStyle, styleRetryRequest) {
         if (mapView == null) return@LaunchedEffect
         isStyleLoaded = false
         isStyleLoading = true
+        mapboxLoadingError = false
+        mapboxTileError = false
         val requestedStyle = currentMapStyle
         mapView.mapboxMap.loadStyle(requestedStyle.styleUri) { style ->
-            installRouteLayer(style)
             if (mapViewState.value !== mapView || latestMapStyle != requestedStyle) {
                 return@loadStyle
             }
+            installRouteLayer(style)
+            setMapboxDemoDrivers(mapView.mapboxMap, latestDemoPilots)
             val route = latestRoadRoute
             val activeOrigin = latestOrigin
             val activeDestination = latestDestination
@@ -301,8 +569,27 @@ fun MapboxDarkMapScreen(
                     route.points
                 )
             }
+            setMapboxDestination(
+                mapView.mapboxMap,
+                activeDestination?.takeIf { it.tieneCoordenadas }
+                    ?.let { Point.fromLngLat(it.lng, it.lat) }
+            )
+            setMapboxDriver(
+                mapView.mapboxMap,
+                latestDriverLocation?.takeIf { it.tieneCoordenadas }
+                    ?.let { Point.fromLngLat(it.lng, it.lat) }
+            )
             isStyleLoading = false
             isStyleLoaded = true
+        }
+    }
+
+    LaunchedEffect(mapView, currentMapStyle, styleRetryRequest, isStyleLoaded) {
+        if (mapView == null || isStyleLoaded) return@LaunchedEffect
+        delay(12_000L)
+        if (!isStyleLoaded && latestMapStyle == currentMapStyle) {
+            Log.w("MapboxView", "El estilo ${currentMapStyle.label} no cargó; se ofrece reintento.")
+            mapboxLoadingError = true
         }
     }
 
@@ -369,16 +656,39 @@ fun MapboxDarkMapScreen(
         }
     }
 
-    LaunchedEffect(mapView, selectedDestination?.lat, selectedDestination?.lng) {
-        val destination = selectedDestination
-        if (mapView != null && destination?.tieneCoordenadas == true) {
-            mapView.mapboxMap.flyTo(
-                CameraOptions.Builder()
-                    .center(Point.fromLngLat(destination.lng, destination.lat))
-                    .zoom(15.0)
-                    .build()
-            )
-        }
+    // El marcador se mueve con la coordenada, pero la cámara solo se centra al entrar
+    // en el selector: arrastrar el pin nunca debe hacer saltar el mapa debajo del dedo.
+    LaunchedEffect(mapView, isStyleLoaded, destinationLat, destinationLng) {
+        if (mapView == null || !isStyleLoaded) return@LaunchedEffect
+        setMapboxDestination(
+            mapView.mapboxMap,
+            destinationLat?.takeIf { it != 0.0 }?.let { lat ->
+                destinationLng?.takeIf { it != 0.0 }?.let { lng -> Point.fromLngLat(lng, lat) }
+            }
+        )
+    }
+
+    LaunchedEffect(mapView, isStyleLoaded, driverLocation?.lat, driverLocation?.lng) {
+        if (mapView == null || !isStyleLoaded) return@LaunchedEffect
+        setMapboxDriver(
+            mapView.mapboxMap,
+            driverLocation?.takeIf { it.tieneCoordenadas }
+                ?.let { Point.fromLngLat(it.lng, it.lat) }
+        )
+    }
+
+    LaunchedEffect(mapView, isStyleLoaded, demoPilots) {
+        if (mapView == null || !isStyleLoaded) return@LaunchedEffect
+        setMapboxDemoDrivers(mapView.mapboxMap, demoPilots)
+    }
+
+    LaunchedEffect(mapView, enableDestinationSelection) {
+        if (mapView == null || !enableDestinationSelection) return@LaunchedEffect
+        val center = selectedDestination?.takeIf { it.tieneCoordenadas }
+            ?.let { Point.fromLngLat(it.lng, it.lat) }
+            ?: origin?.takeIf { it.tieneCoordenadas }?.let { Point.fromLngLat(it.lng, it.lat) }
+            ?: return@LaunchedEffect
+        mapView.mapboxMap.flyTo(CameraOptions.Builder().center(center).zoom(16.0).build())
     }
 
     LaunchedEffect(
@@ -418,91 +728,117 @@ fun MapboxDarkMapScreen(
         if (mapView == null) {
             onDispose {}
         } else {
-            var userMovedMap = false
+            val loadingErrorSubscription = mapView.mapboxMap.subscribeMapLoadingError {
+                if (!isStyleLoaded) {
+                    mapboxLoadingError = true
+                } else {
+                    mapboxTileError = true
+                }
+            }
+            var lastReportedCenter = latestDestination?.takeIf { it.tieneCoordenadas }
+                ?.let { Point.fromLngLat(it.lng, it.lat) }
+                ?: latestOrigin?.takeIf { it.tieneCoordenadas }
+                    ?.let { Point.fromLngLat(it.lng, it.lat) }
+                ?: mapView.mapboxMap.cameraState.center
+            var programmaticCenter: Point? = null
+            val pendingCenterUpdate = object : Runnable {
+                override fun run() {
+                    if (destinationSelectionEnabled) {
+                        val center = mapView.mapboxMap.cameraState.center
+                        val target = programmaticCenter
+                        if (target != null) {
+                            if (abs(center.latitude() - target.latitude()) > 0.00001 ||
+                                abs(center.longitude() - target.longitude()) > 0.00001
+                            ) {
+                                return
+                            }
+                            programmaticCenter = null
+                        }
+                        if (abs(center.latitude() - lastReportedCenter.latitude()) > 0.000001 ||
+                            abs(center.longitude() - lastReportedCenter.longitude()) > 0.000001
+                        ) {
+                            lastReportedCenter = center
+                            currentOnUserMovedMap()
+                            currentOnMapCenterChanged(center)
+                        }
+                    }
+                }
+            }
+            fun scheduleCenterUpdate() {
+                mapView.removeCallbacks(pendingCenterUpdate)
+                mapView.postDelayed(pendingCenterUpdate, 180L)
+            }
+
             val moveListener = object : OnMoveListener {
                 override fun onMoveBegin(detector: MoveGestureDetector) {
-                    userMovedMap = true
+                    programmaticCenter = null
+                    currentOnUserMovedMap()
                 }
 
-                override fun onMove(detector: MoveGestureDetector): Boolean = false
+                override fun onMove(detector: MoveGestureDetector): Boolean {
+                    // Algunos dispositivos no emiten mapIdle tras un arrastre.
+                    // El último evento de movimiento programa el centro final.
+                    scheduleCenterUpdate()
+                    return false
+                }
 
-                override fun onMoveEnd(detector: MoveGestureDetector) = Unit
+                override fun onMoveEnd(detector: MoveGestureDetector) {
+                    scheduleCenterUpdate()
+                }
             }
             mapView.gestures.addOnMoveListener(moveListener)
-            val mapIdleSubscription = mapView.mapboxMap.subscribeMapIdle {
-                if (userMovedMap) {
-                    userMovedMap = false
-                    currentOnMapCenterChanged(mapView.mapboxMap.cameraState.center)
+            val clickListener = OnMapClickListener { point ->
+                if (!destinationSelectionEnabled) {
+                    false
+                } else {
+                    // El punto tocado se convierte en el centro del mapa. El pin
+                    // y la dirección siempre salen de esa misma coordenada.
+                    currentOnUserMovedMap()
+                    lastReportedCenter = point
+                    programmaticCenter = point
+                    currentOnMapCenterChanged(point)
+                    mapView.mapboxMap.flyTo(
+                        CameraOptions.Builder().center(point).build(),
+                        MapAnimationOptions.Builder().duration(220L).build()
+                    )
+                    true
                 }
+            }
+            mapView.gestures.addOnMapClickListener(clickListener)
+            val mapIdleSubscription = mapView.mapboxMap.subscribeMapIdle {
+                // Respaldo para movimientos programados y cambios de zoom.
+                if (destinationSelectionEnabled) {
+                    mapView.removeCallbacks(pendingCenterUpdate)
+                    pendingCenterUpdate.run()
+                }
+            }
+            val cameraChangedSubscription = mapView.mapboxMap.subscribeCameraChanged {
+                // Es el evento fiable durante arrastres y animaciones. El debounce
+                // evita geocodificar y pedir ruta en cada fotograma.
+                scheduleCenterUpdate()
             }
 
             onDispose {
+                mapView.removeCallbacks(pendingCenterUpdate)
                 mapView.gestures.removeOnMoveListener(moveListener)
+                mapView.gestures.removeOnMapClickListener(clickListener)
                 mapIdleSubscription.cancel()
+                cameraChangedSubscription.cancel()
+                loadingErrorSubscription.cancel()
             }
         }
     }
 
     DisposableEffect(mapView, hasLocationPermission) {
-        if (mapView == null || !hasLocationPermission) {
-            onDispose {}
-        } else {
-            val positionListener = OnIndicatorPositionChangedListener { point ->
-                if (!hasCenteredOnUser) {
-                    mapView.mapboxMap.flyTo(
-                        CameraOptions.Builder()
-                            .center(point)
-                            .zoom(16.0)
-                            .build()
-                    )
-                    hasCenteredOnUser = true
-                }
-            }
-
-            mapView.location.updateSettings {
-                enabled = true
-                pulsingEnabled = true
-            }
-            mapView.location.addOnIndicatorPositionChangedListener(positionListener)
-
-            onDispose {
-                mapView.location.removeOnIndicatorPositionChangedListener(positionListener)
-            }
-        }
-    }
-
-    DisposableEffect(mapView, lifecycle) {
         if (mapView == null) {
             onDispose {}
         } else {
-            var isStarted = false
-            var isDestroyed = false
-
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_START -> if (!isStarted) {
-                        mapView.onStart()
-                        isStarted = true
-                    }
-                    Lifecycle.Event.ON_STOP -> if (isStarted) {
-                        mapView.onStop()
-                        isStarted = false
-                    }
-                    Lifecycle.Event.ON_DESTROY -> {
-                        if (isStarted) mapView.onStop()
-                        mapView.onDestroy()
-                        isStarted = false
-                        isDestroyed = true
-                    }
-                    else -> Unit
-                }
+            mapView.location.updateSettings {
+                enabled = hasLocationPermission
+                pulsingEnabled = hasLocationPermission
             }
-
-            lifecycle.addObserver(observer)
             onDispose {
-                lifecycle.removeObserver(observer)
-                if (isStarted) mapView.onStop()
-                if (!isDestroyed) mapView.onDestroy()
+                mapView.location.updateSettings { enabled = false }
             }
         }
     }

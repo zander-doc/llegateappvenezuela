@@ -20,12 +20,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -36,11 +39,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.llegate.data.geocoder.AddressGeocoder
+import com.llegate.data.geocoder.mergeAddressSuggestions
 import com.llegate.model.LocationPoint
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt800
@@ -52,6 +58,15 @@ import com.llegate.ui.theme.RacingYellow500
 import com.llegate.ui.theme.Stone100
 import com.llegate.ui.theme.Stone300
 import com.llegate.ui.theme.Stone400
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+enum class AddressBookTab(val label: String) {
+    RECENT("Recientes"),
+    VISITED("Visitados"),
+    FAVORITES("Favoritos")
+}
 
 @Composable
 fun AddressSearchScreen(
@@ -59,21 +74,63 @@ fun AddressSearchScreen(
     destinationText: String,
     popularDestinations: List<LocationPoint>,
     recentDestinations: List<LocationPoint>,
+    visitedDestinations: List<LocationPoint>,
     favoriteDestinations: List<LocationPoint>,
-    showFavorites: Boolean,
-    onShowFavoritesChange: (Boolean) -> Unit,
+    addressBookTab: AddressBookTab,
+    onAddressBookTabChange: (AddressBookTab) -> Unit,
     onBackClick: () -> Unit,
     onOriginClick: () -> Unit,
     onSelectFromMapClick: () -> Unit,
     onDestinationSelected: (LocationPoint) -> Unit,
+    originLocation: LocationPoint? = null,
     modifier: Modifier = Modifier
 ) {
-    val addresses = if (showFavorites) favoriteDestinations else recentDestinations
+    val context = LocalContext.current
+    val geocoder = remember(context) { AddressGeocoder(context) }
+    val addresses = when (addressBookTab) {
+        AddressBookTab.RECENT -> recentDestinations
+        AddressBookTab.VISITED -> visitedDestinations
+        AddressBookTab.FAVORITES -> favoriteDestinations
+    }
     var isSearching by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    val filteredDestinations = popularDestinations.filter {
+    var geocodedDestinations by remember { mutableStateOf(emptyList<LocationPoint>()) }
+    var isLoadingSuggestions by remember { mutableStateOf(false) }
+    var suggestionError by remember { mutableStateOf<String?>(null) }
+    val localMatches = popularDestinations.filter {
         it.title.contains(searchQuery, ignoreCase = true) ||
             it.subtitle.contains(searchQuery, ignoreCase = true)
+    }
+    val searchResults = mergeAddressSuggestions(geocodedDestinations, localMatches)
+
+    LaunchedEffect(
+        isSearching,
+        searchQuery,
+        originLocation?.lat,
+        originLocation?.lng
+    ) {
+        val query = searchQuery.trim()
+        geocodedDestinations = emptyList()
+        suggestionError = null
+        if (!isSearching || query.length < 3) {
+            isLoadingSuggestions = false
+            return@LaunchedEffect
+        }
+        isLoadingSuggestions = true
+        delay(450L)
+        try {
+            geocodedDestinations = geocoder.search(
+                query = query,
+                nearLatitude = originLocation?.lat,
+                nearLongitude = originLocation?.lng
+            )
+            isLoadingSuggestions = false
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: IOException) {
+            isLoadingSuggestions = false
+            suggestionError = "No se pudieron consultar calles. Revisa tu conexión o elige un punto en el mapa."
+        }
     }
 
     Column(
@@ -156,6 +213,23 @@ fun AddressSearchScreen(
                 placeholder = { Text("Buscar calle, plaza o comercio", color = Stone400) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
+                trailingIcon = {
+                    IconButton(
+                        onClick = {
+                            isSearching = false
+                            searchQuery = ""
+                            geocodedDestinations = emptyList()
+                            suggestionError = null
+                        },
+                        modifier = Modifier.testTag("address_destination_search_close")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Cerrar búsqueda",
+                            tint = Stone300
+                        )
+                    }
+                },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = RacingYellow500,
                     unfocusedBorderColor = Asphalt700,
@@ -163,15 +237,48 @@ fun AddressSearchScreen(
                     unfocusedTextColor = Stone100
                 )
             )
-            if (filteredDestinations.isNotEmpty()) {
+            if (isLoadingSuggestions) {
+                Row(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(17.dp),
+                        strokeWidth = 2.dp,
+                        color = RacingYellow500
+                    )
+                    Text(
+                        text = "Buscando calles y lugares…",
+                        color = Stone300,
+                        fontSize = 13.sp,
+                        modifier = Modifier.padding(start = 10.dp)
+                    )
+                }
+            }
+            suggestionError?.let { message ->
+                Text(
+                    text = message,
+                    color = Stone400,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(vertical = 12.dp)
+                )
+            }
+            if (searchResults.isNotEmpty()) {
+                Text(
+                    text = "Calles y lugares sugeridos",
+                    color = Stone300,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp)
+                )
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(190.dp)
-                        .padding(top = 6.dp),
+                        .height(220.dp)
+                        .padding(top = 2.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(filteredDestinations, key = { "popular:${it.title}:${it.lat}:${it.lng}" }) { point ->
+                    items(searchResults, key = { "suggestion:${it.title}:${it.lat}:${it.lng}" }) { point ->
                         Card(
                             onClick = {
                                 isSearching = false
@@ -204,9 +311,9 @@ fun AddressSearchScreen(
                         }
                     }
                 }
-            } else {
+            } else if (!isLoadingSuggestions && suggestionError == null && searchQuery.trim().length >= 3) {
                 Text(
-                    text = "No encontramos destinos con esa búsqueda.",
+                    text = "No encontramos calles con esa búsqueda. Prueba otro nombre o selecciona el punto en el mapa.",
                     color = Stone400,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(vertical = 12.dp)
@@ -246,32 +353,46 @@ fun AddressSearchScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(top = 22.dp, bottom = 10.dp)
         ) {
-            FilterChip(
-                selected = !showFavorites,
-                onClick = { onShowFavoritesChange(false) },
-                label = { Text("Recientes") },
-                leadingIcon = {
-                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(18.dp))
-                },
-                modifier = Modifier.testTag("recent_destinations_tab")
-            )
-            FilterChip(
-                selected = showFavorites,
-                onClick = { onShowFavoritesChange(true) },
-                label = { Text("Favoritos") },
-                leadingIcon = {
-                    Icon(Icons.Default.Favorite, contentDescription = null, modifier = Modifier.size(18.dp))
-                },
-                modifier = Modifier.testTag("favorite_destinations_tab")
-            )
+            AddressBookTab.values().forEach { tab ->
+                FilterChip(
+                    selected = addressBookTab == tab,
+                    onClick = { onAddressBookTabChange(tab) },
+                    label = { Text(tab.label) },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = when (tab) {
+                                AddressBookTab.RECENT -> Icons.Default.History
+                                AddressBookTab.VISITED -> Icons.Default.CheckCircle
+                                AddressBookTab.FAVORITES -> Icons.Default.Favorite
+                            },
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    modifier = Modifier.testTag(
+                        when (tab) {
+                            AddressBookTab.RECENT -> "recent_destinations_tab"
+                            AddressBookTab.VISITED -> "visited_destinations_tab"
+                            AddressBookTab.FAVORITES -> "favorite_destinations_tab"
+                        }
+                    )
+                )
+            }
         }
+
+        Text(
+            text = "Recientes y visitados se guardan en este dispositivo. Un lugar visitado se añade solo al completar un viaje con coordenadas.",
+            color = Stone400,
+            fontSize = 11.sp,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
 
         if (addresses.isEmpty()) {
             Text(
-                text = if (showFavorites) {
-                    "Todavía no tienes direcciones favoritas guardadas."
-                } else {
-                    "Tus destinos recientes aparecerán aquí."
+                text = when (addressBookTab) {
+                    AddressBookTab.RECENT -> "Tus destinos seleccionados aparecerán aquí."
+                    AddressBookTab.VISITED -> "Aquí verás destinos de viajes completados con ubicación."
+                    AddressBookTab.FAVORITES -> "Todavía no tienes direcciones favoritas guardadas."
                 },
                 color = Stone400,
                 fontSize = 13.sp,
@@ -304,7 +425,11 @@ fun AddressSearchScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (showFavorites) Icons.Default.Favorite else Icons.Default.History,
+                                imageVector = when (addressBookTab) {
+                                    AddressBookTab.RECENT -> Icons.Default.History
+                                    AddressBookTab.VISITED -> Icons.Default.CheckCircle
+                                    AddressBookTab.FAVORITES -> Icons.Default.Favorite
+                                },
                                 contentDescription = null,
                                 tint = RacingYellow500,
                                 modifier = Modifier.size(18.dp)

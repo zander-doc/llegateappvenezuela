@@ -8,6 +8,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -15,6 +16,7 @@ import java.util.concurrent.TimeUnit
 object UpdateManager {
     private const val VERSION_URL = "https://llegateappvenezuela.pages.dev/version.json"
     private const val APK_MIME_TYPE = "application/vnd.android.package-archive"
+    private const val MAX_RESPONSE_CHARS = 64 * 1024
 
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -32,6 +34,7 @@ object UpdateManager {
         val request = Request.Builder()
             .url(VERSION_URL)
             .header("Accept", "application/json")
+            .header("Cache-Control", "no-cache")
             .get()
             .build()
 
@@ -40,28 +43,50 @@ object UpdateManager {
                 throw IOException("Update check failed with HTTP ${response.code}.")
             }
 
+            val contentType = response.body?.contentType()?.toString().orEmpty()
+            validarContenidoActualizacion(contentType)
+
             val responseBody = response.body?.string()
                 ?: throw IOException("Update check returned an empty response.")
-            val json = JSONObject(responseBody)
-            val versionCode = json.getInt("versionCode")
-            val versionName = json.getString("versionName").takeIf(String::isNotBlank)
-                ?: throw IllegalArgumentException("The update versionName is empty.")
-            val apkUrl = json.getString("apkUrl").takeIf(String::isNotBlank)
-                ?: throw IllegalArgumentException("The update apkUrl is empty.")
-            val mandatory = json.getBoolean("isMandatory")
-
-            if (versionCode <= currentVersionCode) {
-                null
-            } else {
-                validateHttpsUrl(apkUrl)
-                UpdateInfo(
-                    versionCode = versionCode,
-                    versionName = versionName,
-                    apkUrl = apkUrl,
-                    isMandatory = mandatory
-                )
-            }
+            parsearActualizacion(responseBody, currentVersionCode)
         }
+    }
+
+    internal fun validarContenidoActualizacion(contentType: String) {
+        val mediaType = contentType.substringBefore(';').trim()
+        if (!mediaType.equals("application/json", ignoreCase = true)) {
+            throw IOException("El servidor de actualizaciones no devolvió JSON.")
+        }
+    }
+
+    internal fun parsearActualizacion(responseBody: String, currentVersionCode: Int): UpdateInfo? {
+        if (responseBody.length > MAX_RESPONSE_CHARS) {
+            throw IOException("La respuesta de actualización es demasiado grande.")
+        }
+
+        val json = try {
+            JSONObject(responseBody)
+        } catch (error: JSONException) {
+            throw IOException("La respuesta de actualización no contiene JSON válido.", error)
+        }
+
+        val versionCode = json.getInt("versionCode")
+        require(versionCode > 0) { "El versionCode de actualización debe ser mayor que 0." }
+        if (versionCode <= currentVersionCode) return null
+
+        val versionName = json.getString("versionName").takeIf(String::isNotBlank)
+            ?: throw IllegalArgumentException("The update versionName is empty.")
+        val apkUrl = json.getString("apkUrl").takeIf(String::isNotBlank)
+            ?: throw IllegalArgumentException("The update apkUrl is empty.")
+        val mandatory = json.getBoolean("isMandatory")
+        validateHttpsUrl(apkUrl)
+
+        return UpdateInfo(
+            versionCode = versionCode,
+            versionName = versionName,
+            apkUrl = apkUrl,
+            isMandatory = mandatory
+        )
     }
 
     /**

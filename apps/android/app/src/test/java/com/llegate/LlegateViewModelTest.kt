@@ -4,8 +4,11 @@ import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.llegate.data.SessionStore
 import com.llegate.model.LocationPoint
+import com.llegate.model.MOTO_CATEGORIES
 import com.llegate.model.ServiceType
+import com.llegate.model.VEHICLE_CATEGORIES
 import com.llegate.network.AuthRepository
+import com.llegate.network.Servicio
 import com.llegate.viewmodel.AppScreen
 import com.llegate.viewmodel.LlegateViewModel
 import com.llegate.viewmodel.VenezuelaLocationDefaults
@@ -69,6 +72,73 @@ class LlegateViewModelTest {
   }
 
   @Test
+  fun `map destination stays usable when reverse geocoding is unavailable`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val viewModel = nuevoViewModel()
+    val latitude = 10.2451
+    val longitude = -67.5962
+
+    viewModel.updateDestinationFromMap(context, latitude, longitude)
+
+    val destination = viewModel.uiState.value.destination
+    assertEquals("Punto seleccionado", destination.title)
+    assertEquals(latitude, destination.lat, 0.0)
+    assertEquals(longitude, destination.lng, 0.0)
+    assertFalse(destination.title.contains("Buscando"))
+  }
+
+  @Test
+  fun `un servicio disponible selecciona su categoria y no muestra proximamente`() {
+    val viewModel = nuevoViewModel()
+
+    viewModel.seleccionarServicioConfigurado(servicioPrueba("taxi-pana", disponible = true))
+
+    val estado = viewModel.uiState.value
+    assertEquals(ServiceType.CAR, estado.selectedService)
+    assertTrue(estado.selectedVehicleCategoryId in VEHICLE_CATEGORIES.map { it.id })
+    assertNull(estado.selectedUpcomingService)
+  }
+
+  @Test
+  fun `un servicio futuro muestra su fase y no cambia la categoria`() {
+    val viewModel = nuevoViewModel()
+
+    viewModel.seleccionarServicioConfigurado(
+      servicioPrueba("minivan-vip", disponible = false, fase = "Fase 2")
+    )
+
+    val estado = viewModel.uiState.value
+    assertEquals(ServiceType.MOTO, estado.selectedService)
+    assertEquals("minivan-vip", estado.selectedUpcomingService?.id)
+    assertEquals("Fase 2", estado.selectedUpcomingService?.highlightPerk)
+  }
+
+  @Test
+  fun `un disponible sin fase sigue estando disponible`() {
+    val viewModel = nuevoViewModel()
+
+    viewModel.seleccionarServicioConfigurado(servicioPrueba("delivery", disponible = true))
+
+    assertEquals(ServiceType.DELIVERY, viewModel.uiState.value.selectedService)
+    assertNull(viewModel.uiState.value.selectedUpcomingService)
+  }
+
+  private fun servicioPrueba(slug: String, disponible: Boolean, fase: String? = null) = Servicio(
+    slug = slug,
+    name = slug,
+    short = "Descripción breve",
+    tagline = "Llega en minutos",
+    description = "Descripción completa",
+    icon = "bike",
+    minFareUsd = 1.0,
+    perKmUsd = 0.3,
+    capacity = "1 pasajero",
+    eta = "3 a 7 min",
+    estaEnLanzamiento = disponible,
+    fase = fase
+  )
+
+  @Test
   fun `la ubicacion inicial y la busqueda local usan Villa de Cura y Aragua`() {
     val state = nuevoViewModel().uiState.value
 
@@ -93,6 +163,18 @@ class LlegateViewModelTest {
     val validPoint = VenezuelaLocationDefaults.sanitizeGpsPoint(10.25, -67.59)
     assertEquals(-67.59, validPoint.longitude(), 0.0)
     assertEquals(10.25, validPoint.latitude(), 0.0)
+  }
+
+  @Test
+  fun `seleccionar el origen en el mapa calcula una tarifa de inmediato`() {
+    val viewModel = nuevoViewModel()
+    val estado = viewModel.uiState.value
+
+    viewModel.updateDestination(estado.origin.copy(lat = estado.origin.lat + 0.01))
+
+    assertTrue(viewModel.uiState.value.destination.tieneCoordenadas)
+    assertNotNull(viewModel.uiState.value.selectedEstimate)
+    assertTrue(viewModel.uiState.value.selectedEstimate!!.priceUsd > 0.0)
   }
 
   @Test
@@ -293,5 +375,25 @@ class LlegateViewModelTest {
     assertEquals(10.4000, actualizado.destination.lat, 0.0)
     assertEquals(-67.6000, actualizado.destination.lng, 0.0)
     assertTrue(actualizado.motoEstimate!!.distanceKm > distanciaAnterior)
+  }
+
+  @Test
+  fun `cambiar de servicio selecciona una categoria valida y rechaza categorias de otro vehiculo`() {
+    val viewModel = nuevoViewModel()
+
+    assertEquals(MOTO_CATEGORIES.first().id, viewModel.uiState.value.selectedVehicleCategoryId)
+
+    viewModel.selectService(ServiceType.CAR)
+    assertEquals(VEHICLE_CATEGORIES.first().id, viewModel.uiState.value.selectedVehicleCategoryId)
+    viewModel.selectVehicleCategory(VEHICLE_CATEGORIES.last())
+    assertEquals(VEHICLE_CATEGORIES.last().id, viewModel.uiState.value.selectedVehicleCategoryId)
+
+    viewModel.selectService(ServiceType.MOTO)
+    assertEquals(MOTO_CATEGORIES.first().id, viewModel.uiState.value.selectedVehicleCategoryId)
+    viewModel.selectVehicleCategory(VEHICLE_CATEGORIES.first())
+    assertEquals(MOTO_CATEGORIES.first().id, viewModel.uiState.value.selectedVehicleCategoryId)
+
+    viewModel.selectService(ServiceType.DELIVERY)
+    assertNull(viewModel.uiState.value.selectedVehicleCategoryId)
   }
 }

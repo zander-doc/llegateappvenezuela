@@ -38,5 +38,8 @@ class ValidacionTest {
   fun `el numero se muestra enmascarado`() {
     assertEquals("+58 ••• 4567", enmascararTelefono("+584141234567"))
     assertEquals("••• 4567", enmascararTelefono("04141234567"))
+    assertEquals("No disponible", enmascararTelefono(null))
+    assertEquals("No disponible", enmascararTelefono(""))
+    assertEquals("No disponible", enmascararTelefono("null"))
   }
 }

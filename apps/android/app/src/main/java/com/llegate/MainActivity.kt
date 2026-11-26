@@ -24,6 +24,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.llegate.data.SessionStore
 import com.llegate.network.AuthRepository
+import com.llegate.services.DriverLocationService
 import com.llegate.ui.navigation.AppNavigation
 import com.llegate.ui.theme.MyApplicationTheme
 import com.llegate.viewmodel.LlegateViewModel
@@ -35,6 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
+        DriverLocationService.resumeIfNeeded(applicationContext)
         enableEdgeToEdge()
         setContent {
             MyApplicationTheme {

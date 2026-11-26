@@ -24,11 +24,12 @@ import androidx.compose.ui.unit.sp
 fun LlegateBottomNavigationBar(
     currentRoute: String,
     onTabSelected: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showRecharge: Boolean = false
 ) {
-    val tabs = listOf(
+    val tabs = listOfNotNull(
         Triple("inicio", "Inicio", "🏠"),
-        Triple("recargas", "Recargas", "💳"),
+        Triple("recargas", "Recargas", "💳").takeIf { showRecharge },
         Triple("historial", "Historial", "🕒"),
         Triple("perfil", "Perfil", "👤")
     )

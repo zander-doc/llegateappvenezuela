@@ -2,7 +2,19 @@ import { Router } from "express";
 import { fila, filas, rpc } from "../db.js";
 import { asyncHandler, HttpError, parse } from "../http.js";
 import { requireUser } from "../middleware.js";
-import { cancelTripSchema, createTripSchema, uuidSchema } from "../schemas.js";
+import {
+  hashTicketRealtime,
+  nuevoTicketRealtime,
+  REALTIME_PROTOCOL,
+  urlRealtime,
+} from "../realtime.js";
+import { hitRateLimit } from "../security/rateLimit.js";
+import {
+  cancelTripSchema,
+  createTripSchema,
+  driverLocationSchema,
+  uuidSchema,
+} from "../schemas.js";
 
 export const tripsRouter = Router();
 
@@ -13,6 +25,10 @@ const VIAJE_COLUMNAS = [
   "estado",
   "origen",
   "destino",
+  "origen_lat",
+  "origen_lng",
+  "destino_lat",
+  "destino_lng",
   "distancia_km",
   "precio_usd",
   "tasa_bcv",
@@ -25,7 +41,7 @@ const VIAJE_COLUMNAS = [
   "finalizado_en",
 ];
 
-const TRIP_COLUMNS = VIAJE_COLUMNAS.join(", ");
+const VIAJE_COLUMNAS_SQL = VIAJE_COLUMNAS.join(", ");
 
 /**
  * Quién maneja el viaje, para que el pasajero sepa a quién llamar. Es null mientras
@@ -70,13 +86,19 @@ tripsRouter.post(
   asyncHandler(async (req, res) => {
     const body = parse(createTripSchema, req.body);
     const viaje = await fila(
-      `insert into public.viajes (cliente_id, origen, destino, precio_usd, distancia_km, metodo_pago)
-       values ($1, $2, $3, $4, $5, $6)
-       returning ${TRIP_COLUMNS}`,
+      `insert into public.viajes (
+         cliente_id, origen, destino, origen_lat, origen_lng, destino_lat, destino_lng,
+         precio_usd, distancia_km, metodo_pago
+       ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       returning ${VIAJE_COLUMNAS_SQL}`,
       [
         req.user.id,
         body.origen,
         body.destino,
+        body.origen_lat ?? null,
+        body.origen_lng ?? null,
+        body.destino_lat ?? null,
+        body.destino_lng ?? null,
         body.precio_usd,
         body.distancia_km ?? null,
         body.metodo_pago,
@@ -126,6 +148,88 @@ tripsRouter.get(
     if (!viaje) throw new HttpError(404, "viaje_no_encontrado", "Viaje no encontrado");
 
     res.json({ ok: true, viaje });
+  }),
+);
+
+// El conductor publica su punto GPS. La RPC bloquea el viaje para serializar
+// secuencia, idempotencia y cierre; nunca se llama con service_role porque la
+// identidad que manda es auth.uid().
+tripsRouter.post(
+  "/:id/ubicacion",
+  asyncHandler(async (req, res) => {
+    const id = parse(uuidSchema, req.params.id, "id");
+    const body = parse(driverLocationSchema, req.body);
+    const resultado = await rpc(
+      "registrar_ubicacion_viaje",
+      {
+        p_viaje_id: id,
+        p_lat: body.lat,
+        p_lng: body.lng,
+        p_secuencia: body.secuencia,
+        p_capturado_en: body.capturado_en,
+      },
+      { usuarioId: req.user.id },
+    );
+
+    if (!resultado.ok) {
+      throw new HttpError(
+        409,
+        resultado.motivo,
+        {
+          viaje_no_activo: "El viaje ya no admite ubicaciones",
+          secuencia_conflictiva: "Esa secuencia ya tiene datos distintos",
+          secuencia_obsoleta: "Esa secuencia ya fue superada",
+          captura_obsoleta: "La captura es anterior a la última ubicación",
+        }[resultado.motivo] ?? "La ubicación no pudo aceptarse",
+      );
+    }
+
+    res.status(resultado.idempotente ? 200 : 201).json(resultado);
+  }),
+);
+
+// Reconciliación para sockets que se reconectan o pierden un evento. Devuelve la
+// última ubicación aunque el viaje esté cerrado, pero activo/fresca evitan que el
+// pasajero la interprete como tracking en curso.
+tripsRouter.get(
+  "/:id/ubicacion",
+  asyncHandler(async (req, res) => {
+    const id = parse(uuidSchema, req.params.id, "id");
+    const resultado = await rpc("obtener_ubicacion_viaje", { p_viaje_id: id }, { usuarioId: req.user.id });
+    res.json(resultado);
+  }),
+);
+
+tripsRouter.post(
+  "/:id/realtime-ticket",
+  asyncHandler(async (req, res) => {
+    const id = parse(uuidSchema, req.params.id, "id");
+    const limite = hitRateLimit(`realtime-ticket:${req.user.id}`, { limit: 12, windowMs: 60_000 });
+    if (!limite.ok) {
+      res.set("retry-after", String(limite.retryAfter));
+      throw new HttpError(429, "demasiados_intentos", "Espera antes de pedir otro ticket", {
+        retry_after: limite.retryAfter,
+      });
+    }
+
+    const ticket = nuevoTicketRealtime();
+    const resultado = await rpc(
+      "crear_ticket_realtime",
+      { p_viaje_id: id, p_ticket_hash: hashTicketRealtime(ticket) },
+      { usuarioId: req.user.id },
+    );
+    if (!resultado.ok) {
+      throw new HttpError(409, resultado.motivo, "El viaje no admite conexiones de tracking");
+    }
+
+    // El ticket viaja después como Sec-WebSocket-Protocol, nunca en ws_url.
+    res.set("cache-control", "no-store");
+    res.json({
+      ...resultado,
+      ticket,
+      ws_url: urlRealtime(),
+      protocolo: REALTIME_PROTOCOL,
+    });
   }),
 );
 

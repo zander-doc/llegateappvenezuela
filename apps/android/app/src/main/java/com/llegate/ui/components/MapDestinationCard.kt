@@ -8,10 +8,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -27,12 +28,16 @@ import androidx.compose.ui.unit.sp
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt900
 import com.llegate.ui.theme.Asphalt950
+import com.llegate.ui.theme.RacingRed500
 import com.llegate.ui.theme.RacingYellow500
 import com.llegate.ui.theme.Stone100
 import com.llegate.ui.theme.Stone300
 import com.llegate.ui.theme.Stone400
-import com.llegate.model.LocationPoint
 import java.util.Locale
+import kotlin.math.asin
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 @Composable
 fun MapDestinationCard(
@@ -42,8 +47,7 @@ fun MapDestinationCard(
     estimatedPriceUsd: Double,
     onConfirmClick: () -> Unit,
     confirmEnabled: Boolean = true,
-    suggestedDestinations: List<LocationPoint> = emptyList(),
-    onSuggestedDestinationClick: (LocationPoint) -> Unit = {},
+    validationMessage: String? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -55,7 +59,9 @@ fun MapDestinationCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(24.dp)
+                .heightIn(max = 340.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Box(
                 modifier = Modifier
@@ -65,7 +71,7 @@ fun MapDestinationCard(
                     .align(Alignment.CenterHorizontally)
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = "DESTINO SELECCIONADO",
                 color = RacingYellow500,
@@ -95,61 +101,37 @@ fun MapDestinationCard(
                 color = Stone400.copy(alpha = 0.8f),
                 fontSize = 12.sp
             )
-            if (suggestedDestinations.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = "PUNTOS POPULARES",
-                    color = RacingYellow500,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.sp
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(suggestedDestinations) { destination ->
-                        Surface(
-                            onClick = { onSuggestedDestinationClick(destination) },
-                            shape = RoundedCornerShape(18.dp),
-                            color = Asphalt950,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Asphalt700)
-                        ) {
-                            Text(
-                                text = destination.title,
-                                color = Stone100,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
+            validationMessage?.let { mensaje ->
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(text = mensaje, color = RacingRed500, fontSize = 12.sp)
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (validationMessage == null || confirmEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (confirmEnabled) {
+                            String.format(Locale.US, "\$%.2f", estimatedPriceUsd)
+                        } else {
+                            "Calculando tarifa…"
+                        },
+                        color = Stone100,
+                        fontSize = if (confirmEnabled) 24.sp else 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Tarifa estimada",
+                        color = Stone400,
+                        fontSize = 12.sp
+                    )
                 }
             }
-            Spacer(modifier = Modifier.height(16.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (confirmEnabled) {
-                        String.format(Locale.US, "\$%.2f", estimatedPriceUsd)
-                    } else {
-                        "Calculando tarifa…"
-                    },
-                    color = Stone100,
-                    fontSize = if (confirmEnabled) 24.sp else 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Tarifa estimada",
-                    color = Stone400,
-                    fontSize = 12.sp
-                )
-            }
-
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Button(
                 onClick = onConfirmClick,
                 enabled = confirmEnabled,
@@ -162,7 +144,7 @@ fun MapDestinationCard(
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(54.dp)
+                    .height(50.dp)
             ) {
                 Text(
                     text = "Continuar con este destino",
@@ -172,4 +154,31 @@ fun MapDestinationCard(
             }
         }
     }
+}
+
+/** Evita que una ruta válida de menos de 100 m aparezca como “0.0 km”. */
+internal fun formatoDistanciaRuta(distanciaKm: Double): String {
+    if (distanciaKm >= 0.1) {
+        return String.format(Locale.US, "%.1f km", distanciaKm)
+    }
+    val metros = (distanciaKm * 1000).roundToInt()
+    return if (metros > 0) "$metros m" else "<1 m"
+}
+
+/** Distancia sobre la superficie terrestre, en metros, para validar origen y destino. */
+internal fun distanciaGeodesicaMetros(
+    latitud1: Double,
+    longitud1: Double,
+    latitud2: Double,
+    longitud2: Double
+): Double {
+    val radioTierraMetros = 6_371_000.0
+    val deltaLatitud = Math.toRadians(latitud2 - latitud1)
+    val deltaLongitud = Math.toRadians(longitud2 - longitud1)
+    val latitud1Rad = Math.toRadians(latitud1)
+    val latitud2Rad = Math.toRadians(latitud2)
+    val a = sin(deltaLatitud / 2).let { it * it } +
+        sin(deltaLongitud / 2).let { it * it } *
+        kotlin.math.cos(latitud1Rad) * kotlin.math.cos(latitud2Rad)
+    return 2 * radioTierraMetros * asin(sqrt(a).coerceIn(0.0, 1.0))
 }

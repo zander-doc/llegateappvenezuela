@@ -66,9 +66,7 @@ android {
 
   buildTypes {
     debug {
-      if (keystoreProperties != null) {
-        signingConfig = signingConfigs.getByName("llegate")
-      }
+      // Keep Android's debug key separate from the release/upload key.
     }
     release {
       isCrunchPngs = false
@@ -132,6 +130,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
+  implementation(libs.coil.compose)
   testImplementation(libs.androidx.test.core)
   testImplementation(libs.junit)
   testImplementation(libs.robolectric)

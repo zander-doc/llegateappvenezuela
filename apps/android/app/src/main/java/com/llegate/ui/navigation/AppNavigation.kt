@@ -27,7 +27,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.llegate.data.preferences.UserPreferencesRepository
-import com.llegate.model.LocationPoint
 import com.llegate.ui.screens.BookingScreen
 import com.llegate.ui.screens.HomeScreen
 import com.llegate.ui.screens.IntroVideoScreen
@@ -67,13 +66,25 @@ fun AppNavigation(viewModel: LlegateViewModel) {
     val isOnboardingCompleted by remember(userPreferences) {
         userPreferences.isOnboardingCompleted
     }.collectAsState(initial = null)
+    val recentDestinations by remember(userPreferences) {
+        userPreferences.recentDestinations
+    }.collectAsState(initial = emptyList())
+    val visitedDestinations by remember(userPreferences) {
+        userPreferences.visitedDestinations
+    }.collectAsState(initial = emptyList())
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var introDone by rememberSaveable { mutableStateOf(false) }
     var bookingFlowState by remember {
         mutableStateOf<BookingFlowState>(BookingFlowState.SearchAddresses)
     }
     var isBookingFlowActive by remember { mutableStateOf(false) }
-    var recentDestinations by remember { mutableStateOf(emptyList<LocationPoint>()) }
+
+    LaunchedEffect(uiState.activeTrip?.viajeId, uiState.activeTrip?.currentStep) {
+        val trip = uiState.activeTrip
+        if (trip?.currentStep == TripStep.TRIP_COMPLETED && trip.destination.tieneCoordenadas) {
+            userPreferences.addVisitedDestination(trip.destination)
+        }
+    }
 
     LaunchedEffect(
         uiState.currentScreen,
@@ -85,11 +96,6 @@ fun AppNavigation(viewModel: LlegateViewModel) {
             uiState.currentScreen == AppScreen.TRIP_ACTIVE &&
                 uiState.activeTrip?.currentStep == TripStep.SEARCHING_DRIVER -> {
                 bookingFlowState = BookingFlowState.SearchingDriver
-            }
-            uiState.currentScreen == AppScreen.HOME && uiState.showFullMapExpanded -> {
-                if (bookingFlowState !is BookingFlowState.VehicleSelection) {
-                    bookingFlowState = BookingFlowState.MapPinPicker
-                }
             }
             uiState.currentScreen == AppScreen.HOME && !isBookingFlowActive -> {
                 bookingFlowState = BookingFlowState.SearchAddresses
@@ -215,10 +221,11 @@ fun AppNavigation(viewModel: LlegateViewModel) {
                             isBookingFlowActive = isBookingFlowActive,
                             onBookingFlowActiveChange = { isBookingFlowActive = it },
                             recentDestinations = recentDestinations,
+                            visitedDestinations = visitedDestinations,
                             onRecentDestination = { point ->
-                                recentDestinations = (listOf(point) + recentDestinations.filterNot {
-                                    it.lat == point.lat && it.lng == point.lng
-                                }).take(5)
+                                scope.launch {
+                                    userPreferences.addRecentDestination(point)
+                                }
                             }
                         )
                         AppScreen.BOOKING_DETAILS -> BookingScreen(uiState = uiState, viewModel = viewModel)

@@ -1,6 +1,7 @@
 // Pruebas de integración para GET /trips/disponibles
 import "./setup.mjs";
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import {
@@ -8,7 +9,6 @@ import {
   iniciarPostgres,
   root,
 } from "../../scripts/embedded-postgres.mjs";
-import { app } from "../src/app.js";
 
 const PUERTO_PG = 55435;
 const PUERTO_API = 4398;
@@ -26,13 +26,21 @@ process.env.PUBLIC_API_URL = URL_API;
 process.env.STORAGE_DRIVER = "local";
 process.env.STORAGE_LOCAL_DIR = DIR_ALMACEN;
 process.env.NODE_ENV = "test";
+// Las pruebas nunca deben enviar OTP reales, aunque exista un .env del proyecto.
+process.env.WHATSAPP_TOKEN = "";
+process.env.WHATSAPP_PHONE_ID = "";
+process.env.TWILIO_ACCOUNT_SID = "";
+process.env.TWILIO_AUTH_TOKEN = "";
+process.env.TWILIO_FROM = "";
 
 const PASAJERO = { id: "44444444-4444-4444-4444-444444444444", telefono: "+584144444444" };
 const CONDUCTOR = { id: "55555555-5555-5555-5555-555555555555", telefono: "+584145555555" };
+const PENDIENTE = { id: "66666666-6666-6666-6666-666666666666", telefono: "+584146666666" };
 
 let pg;
 let clienteSql;
 let servidor;
+let app;
 let cerrarPool;
 
 async function sql(consulta, parametros = []) {
@@ -56,47 +64,88 @@ async function pedir(metodo, ruta, { cuerpo, token, headers = {} } = {}) {
 }
 
 async function crearUsuariosDePrueba() {
+  // auth.users es la identidad; su trigger crea el perfil público 1:1.
   await sql(
-    `insert into public.usuarios (id, telefono, telefono_verificado, rol, estado, ciudad, saldo_billetera)
-     values ($1, $2, true, 'cliente', 'Aragua', 'Maracay', 0)
-     on conflict (id) do nothing`,
-    [PASAJERO.id, PASAJERO.telefono],
+    `insert into auth.users (id, phone, phone_confirmed_at, raw_user_meta_data) values
+       ($1, $2, now(), '{"nombre":"Pasajero Pruebas","rol":"cliente"}'),
+       ($3, $4, now(), '{"nombre":"Conductor Pruebas","rol":"conductor"}'),
+       ($5, $6, now(), '{"nombre":"Conductor Pendiente","rol":"conductor"}')`,
+    [PASAJERO.id, PASAJERO.telefono, CONDUCTOR.id, CONDUCTOR.telefono, PENDIENTE.id, PENDIENTE.telefono],
   );
   await sql(
-    `insert into public.usuarios (id, telefono, telefono_verificado, rol, estado, ciudad, saldo_billetera)
-     values ($1, $2, true, 'conductor', 'Aragua', 'Maracay', 50)
-     on conflict (id) do nothing`,
-    [CONDUCTOR.id, CONDUCTOR.telefono],
+    `update public.usuarios
+        set estado = 'Aragua', ciudad = 'Maracay', saldo_billetera = case id when $1 then 50 else 0 end
+      where id in ($1, $2, $3)`,
+    [CONDUCTOR.id, PASAJERO.id, PENDIENTE.id],
   );
   await sql(
-    `insert into public.conductores_detalles (usuario_id, tipo_vehiculo, placa, marca, modelo, verificacion, estado)
-     values ($1, 'moto', 'ABC123', 'Yamaha', 'YBR', 'aprobado', 'activo')
-     on conflict (usuario_id) do nothing`,
-    [CONDUCTOR.id],
+    `insert into public.conductores_detalles (
+       usuario_id, cedula, tipo_vehiculo, placa, marca, modelo, verificacion, estado
+     ) values
+       ($1, 'V12345678', 'moto', 'ABC123', 'Yamaha', 'YBR', 'aprobado', 'activo'),
+       ($2, 'V12345679', 'moto', 'XYZ999', 'Honda', 'Wave', 'pendiente', 'activo')`,
+    [CONDUCTOR.id, PENDIENTE.id],
   );
 }
 
 async function obtenerToken(telefono) {
-  const resp = await pedir("POST", "/auth/ingresar", { cuerpo: { telefono } });
-  return resp.cuerpo?.access_token;
+  let codigo = null;
+  const original = console.log;
+  console.log = (mensaje, ...resto) => {
+    const texto = [mensaje, ...resto].map(String).join(" ");
+    const encontrado = texto.match(/^\[otp\] (\+\d+): (\d{6})$/);
+    if (encontrado?.[1] === telefono) {
+      codigo = encontrado[2];
+      return;
+    }
+    original(mensaje, ...resto);
+  };
+  try {
+    const solicitud = await pedir("POST", "/auth/otp", { cuerpo: { telefono } });
+    assert.equal(solicitud.status, 202, JSON.stringify(solicitud.cuerpo));
+    assert.equal(solicitud.cuerpo.canal, "log");
+  } finally {
+    console.log = original;
+  }
+  assert.ok(codigo, `No se capturó el OTP de ${telefono}`);
+  const verificacion = await pedir("POST", "/auth/verify", {
+    cuerpo: { telefono, token: codigo },
+  });
+  assert.equal(verificacion.status, 200, JSON.stringify(verificacion.cuerpo));
+  return verificacion.cuerpo.access_token;
 }
 
 before(async () => {
-  pg = await iniciarPostgres({ puerto: PUERTO_PG, base: BASE, datos: DIR_DATOS });
-  clienteSql = pg.client;
+  rmSync(DIR_ALMACEN, { recursive: true, force: true });
+  const arranque = await iniciarPostgres({ puerto: PUERTO_PG, base: BASE, datos: DIR_DATOS });
+  pg = arranque.pg;
+  clienteSql = pg.getPgClient(BASE);
+  await clienteSql.connect();
   await aplicarMigraciones(clienteSql);
   await crearUsuariosDePrueba();
 
+  // config.js captura DATABASE_URL al importarse: la app debe cargarse después
+  // de apuntar las pruebas al clúster embebido, nunca antes por un import estático.
+  ({ app } = await import("../src/app.js"));
+  ({ cerrarPool } = await import("../src/db.js"));
   servidor = await new Promise((resolver) => {
     const s = app.listen(PUERTO_API, "127.0.0.1", () => resolver(s));
   });
-  cerrarPool = (await import("../src/db.js")).cerrarPool;
 });
 
 after(async () => {
-  await cerrarPool();
-  await new Promise((resolver) => servidor.close(resolver));
-  await pg.terminar();
+  if (cerrarPool) await cerrarPool().catch(() => {});
+  if (servidor) {
+    const cierre = new Promise((resolver) => servidor.close(resolver));
+    servidor.closeAllConnections?.();
+    await cierre;
+  }
+  if (clienteSql) await clienteSql.end().catch(() => {});
+  if (pg) await pg.stop().catch(() => {});
+  rmSync(DIR_ALMACEN, { recursive: true, force: true });
+  // En Windows el proceso PostgreSQL puede soltar el disco unos milisegundos
+  // después de stop(); no confundir ese retraso con un fallo de las pruebas.
+  rmSync(DIR_DATOS, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
 });
 
 test("conductor verificado puede ver viajes disponibles", async () => {
@@ -142,21 +191,7 @@ test("pasajero no puede ver viajes disponibles", async () => {
 });
 
 test("conductor no verificado no puede ver viajes disponibles", async () => {
-  await sql(
-    `insert into public.usuarios (id, telefono, telefono_verificado, rol, estado, ciudad, saldo_billetera)
-     values ('66666666-6666-6666-6666-666666666666', '+584146666666', true, 'conductor', 'Aragua', 'Maracay', 0)
-     on conflict (id) do nothing`,
-  );
-  await sql(
-    `insert into public.conductores_detalles (usuario_id, tipo_vehiculo, placa, marca, modelo, verificacion, estado)
-     values ('66666666-6666-6666-6666-666666666666', 'moto', 'XYZ999', 'Honda', 'Wave', 'pendiente', 'activo')
-     on conflict (usuario_id) do nothing`,
-  );
-
-  const resp = await pedir("POST", "/auth/ingresar", {
-    cuerpo: { telefono: "+584146666666" },
-  });
-  const token = resp.cuerpo?.access_token;
+  const token = await obtenerToken(PENDIENTE.telefono);
   assert.ok(token);
 
   const respuesta = await pedir("GET", "/trips/disponibles", { token });

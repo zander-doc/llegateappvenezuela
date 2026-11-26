@@ -1,6 +1,8 @@
 package com.llegate.network
 
+import com.llegate.model.AutomotivePartner
 import org.json.JSONObject
+import java.net.URLEncoder
 
 data class Servicio(
   val slug: String,
@@ -101,3 +103,36 @@ class ConfigRepository(private val api: ApiClient = ApiClient()) {
   /** `/config/app` es la única fuente de precios y reglas: la app no los trae fijados. */
   suspend fun cargar(): ConfigApp = configFrom(api.get("/config/app"))
 }
+
+/** `/negocios` es público y solo expone fichas con `estado = 'publicado'`. */
+class AliadosRepository(private val api: ApiClient = ApiClient()) {
+  suspend fun cargar(ciudad: String? = null): List<AutomotivePartner> {
+    val consulta = buildString {
+      append("/negocios?limite=6")
+      ciudad?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        append("&ciudad=").append(URLEncoder.encode(it, "UTF-8"))
+      }
+    }
+    return negociosFrom(api.get(consulta))
+  }
+}
+
+internal fun negociosFrom(json: JSONObject): List<AutomotivePartner> =
+  json.optJSONArray("negocios").listar(::negocioFrom)
+    .filter { it.id.isNotBlank() && it.name.isNotBlank() }
+
+private fun negocioFrom(json: JSONObject): AutomotivePartner = AutomotivePartner(
+  id = json.stringOr("id"),
+  slug = json.stringOr("slug"),
+  name = json.stringOr("nombre"),
+  category = json.stringOr("categoria"),
+  location = listOfNotNull(
+    json.stringOrNull("ciudad"),
+    json.stringOrNull("zona"),
+    json.stringOrNull("direccion")
+  ).filter { it.isNotBlank() }.distinct().joinToString(" • "),
+  // `oferta` puede ser null: la tarjeta nunca debe inventar un beneficio.
+  benefit = json.stringOrNull("oferta")?.takeIf { it.isNotBlank() },
+  description = json.stringOrNull("descripcion")?.takeIf { it.isNotBlank() },
+  verified = json.boolOr("verificado")
+)

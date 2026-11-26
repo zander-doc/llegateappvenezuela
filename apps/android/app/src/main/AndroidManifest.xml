@@ -15,6 +15,7 @@
          no mate el tracking GPS cuando la app pasa a segundo plano durante el viaje -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- 🚫 ELIMINADO: REQUEST_INSTALL_PACKAGES
          Este permiso es rechazado por Google Play Store en casi todos los casos.
@@ -43,10 +44,12 @@
             </intent-filter>
         </activity>
 
-        <!-- NOTA: El <service> de LocationTrackingService lo agregaremos DESPUÉS
-             cuando creemos la clase Kotlin correspondiente. Por ahora, la app
-             rastrea GPS correctamente desde TripActiveScreen.kt sin necesidad
-             de un servicio separado. -->
+        <!-- El piloto comparte GPS durante todo el viaje, incluso con la app en segundo plano. -->
+        <service
+            android:name=".services.DriverLocationService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="location" />
 
     </application>
 

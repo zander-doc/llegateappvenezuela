@@ -159,16 +159,45 @@ export const paymentReportSchema = z.object({
   comprobante_url: documento.optional(),
 });
 
-export const createTripSchema = z.object({
-  origen: z.string().trim().min(3).max(200),
-  destino: z.string().trim().min(3).max(200),
-  precio_usd: montoUsd,
-  distancia_km: z.coerce.number().positive().max(500).optional(),
-  metodo_pago: z.enum(["efectivo", "pago_movil", "binance_pay", "saldo"]).default("efectivo"),
-});
-
 const coordenadaLatitud = z.coerce.number().min(-90).max(90);
 const coordenadaLongitud = z.coerce.number().min(-180).max(180);
+
+export const createTripSchema = z
+  .object({
+    origen: z.string().trim().min(3).max(200),
+    destino: z.string().trim().min(3).max(200),
+    origen_lat: coordenadaLatitud.optional(),
+    origen_lng: coordenadaLongitud.optional(),
+    destino_lat: coordenadaLatitud.optional(),
+    destino_lng: coordenadaLongitud.optional(),
+    precio_usd: montoUsd,
+    distancia_km: z.coerce.number().positive().max(500).optional(),
+    metodo_pago: z.enum(["efectivo", "pago_movil", "binance_pay", "saldo"]).default("efectivo"),
+  })
+  .refine(
+    (viaje) =>
+      (viaje.origen_lat === undefined) === (viaje.origen_lng === undefined)
+      && (viaje.destino_lat === undefined) === (viaje.destino_lng === undefined),
+    {
+      message: "Envía latitud y longitud juntas para cada punto",
+      path: ["coordenadas"],
+    },
+  );
+
+// Una secuencia identifica el punto del GPS. repetirla con el mismo payload es
+// un reintento; cambiar lat/lng o capturado_en para la misma secuencia es conflicto.
+export const driverLocationSchema = z
+  .object({
+    lat: coordenadaLatitud,
+    lng: coordenadaLongitud,
+    secuencia: z.coerce
+      .number()
+      .int("La secuencia debe ser un número entero")
+      .positive("La secuencia debe ser mayor a 0")
+      .max(Number.MAX_SAFE_INTEGER),
+    capturado_en: z.string().datetime({ offset: true }, "Usa una fecha ISO 8601 con zona horaria"),
+  })
+  .strict();
 
 export const createScheduledRideSchema = z
   .object({

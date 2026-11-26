@@ -17,7 +17,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,12 +29,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -46,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import com.llegate.model.GpsLocation
 import com.llegate.model.LocationPoint
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt900
@@ -68,6 +64,7 @@ import com.llegate.ui.theme.Stone100
 import com.llegate.ui.theme.Stone400
 import com.llegate.viewmodel.LlegateUiState
 import com.llegate.viewmodel.LlegateViewModel
+import kotlinx.coroutines.delay
 
 /**
  * Leaflet map with CartoDB dark/imagery layers, visible attribution and real road geometry
@@ -78,15 +75,17 @@ import com.llegate.viewmodel.LlegateViewModel
 fun LeafletDarkMapView(
     uiState: LlegateUiState,
     viewModel: LlegateViewModel,
+    currentMapStyle: LlegateMapStyle,
+    onMapStyleSelected: (LlegateMapStyle) -> Unit,
     modifier: Modifier = Modifier,
     isExpanded: Boolean = false,
     onExpandToggle: (() -> Unit)? = null,
-    enableDestinationSelection: Boolean = true
+    enableDestinationSelection: Boolean = true,
+    followUserLocation: Boolean = false
 ) {
     val context = LocalContext.current
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
     var isMapLoaded by remember { mutableStateOf(false) }
-    var isSatellite by remember { mutableStateOf(false) }
     var routeStatus by remember { mutableStateOf("Calculando ruta vial...") }
 
     val origin = uiState.origin
@@ -115,6 +114,25 @@ fun LeafletDarkMapView(
         }
     }
 
+    LaunchedEffect(currentMapStyle, isMapLoaded) {
+        if (isMapLoaded) {
+            webViewInstance?.evaluateJavascript(
+                "window.setMapStyle('${currentMapStyle.name.lowercase()}');",
+                null
+            )
+        }
+    }
+
+    LaunchedEffect(uiState.gpsLocation?.timestampMillis, followUserLocation, isMapLoaded) {
+        val gps = uiState.gpsLocation ?: return@LaunchedEffect
+        if (isMapLoaded && followUserLocation) {
+            webViewInstance?.evaluateJavascript(
+                "if (window.recenterMap) { window.recenterMap(${gps.latitude}, ${gps.longitude}, 16.2); }",
+                null
+            )
+        }
+    }
+
     val gpsPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
@@ -133,12 +151,7 @@ fun LeafletDarkMapView(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-        val hasCoarse = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        ) == PackageManager.PERMISSION_GRANTED
-        
-        if (!hasFine && !hasCoarse) {
+        if (!hasFine) {
             // No tiene permiso: se lo pedimos al usuario inmediatamente
             gpsPermissionLauncher.launch(
                 arrayOf(
@@ -211,6 +224,11 @@ fun LeafletDarkMapView(
                                     viewModel.updateDestinationFromMap(context, lat, lng)
                                 }
                             },
+                            onMapCenterChanged = { lat, lng ->
+                                mapView.post {
+                                    viewModel.updateDestinationFromMap(context, lat, lng)
+                                }
+                            },
                             onRouteDistance = { distanceKm ->
                                 mapView.post { viewModel.updateRoadRouteDistance(distanceKm) }
                             },
@@ -227,7 +245,9 @@ fun LeafletDarkMapView(
                         destLat = destination.lat,
                         destLng = destination.lng,
                         isExpanded = isExpanded,
-                        enableDestinationSelection = enableDestinationSelection
+                        enableDestinationSelection = enableDestinationSelection,
+                        initialMapStyle = currentMapStyle,
+                        initialFollowUserLocation = followUserLocation
                     )
                     loadDataWithBaseURL(null, htmlContent, "text/html", "UTF-8", null)
                     webViewInstance = this
@@ -270,132 +290,64 @@ fun LeafletDarkMapView(
             }
         }
 
-        // FLOATING MAP CONTROLS ON THE RIGHT
-        Column(
+        MapLayerSelectorButton(
+            currentMapStyle = currentMapStyle,
+            onMapStyleSelected = onMapStyleSelected,
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 16.dp, top = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(top = 12.dp, end = 12.dp)
+        )
+
+        MapCameraControls(
+            onZoomIn = {
+                webViewInstance?.evaluateJavascript("if (window.zoomInMap) { window.zoomInMap(); }", null)
+            },
+            onZoomOut = {
+                webViewInstance?.evaluateJavascript("if (window.zoomOutMap) { window.zoomOutMap(); }", null)
+            },
+            isExpanded = isExpanded,
+            onExpandToggle = onExpandToggle,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 68.dp, end = 12.dp)
+        )
+
+        Surface(
+            onClick = {
+                val hasFine = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
+                val recenter: (LocationPoint) -> Unit = { point ->
+                    webViewInstance?.evaluateJavascript("window.recenterMap(${point.lat}, ${point.lng});", null)
+                }
+                if (hasFine) {
+                    viewModel.requestCurrentGpsLocation(context, recenter)
+                } else {
+                    gpsPermissionLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                            Manifest.permission.ACCESS_COARSE_LOCATION
+                        )
+                    )
+                }
+            },
+            shape = RoundedCornerShape(12.dp),
+            color = Asphalt900.copy(alpha = 0.94f),
+            border = BorderStroke(1.dp, RacingYellow500),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp)
+                .size(48.dp)
+                .testTag("map_recenter_gps_button")
         ) {
-            // ZOOM IN BUTTON (+)
-            Surface(
-                onClick = {
-                    webViewInstance?.evaluateJavascript("if (window.zoomInMap) { window.zoomInMap(); }", null)
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = Asphalt900.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, Asphalt700),
-                modifier = Modifier.size(40.dp).testTag("map_zoom_in_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "Acercar mapa",
-                        tint = Stone100,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            // ZOOM OUT BUTTON (-)
-            Surface(
-                onClick = {
-                    webViewInstance?.evaluateJavascript("if (window.zoomOutMap) { window.zoomOutMap(); }", null)
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = Asphalt900.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, Asphalt700),
-                modifier = Modifier.size(40.dp).testTag("map_zoom_out_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Remove,
-                        contentDescription = "Alejar mapa",
-                        tint = Stone100,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-
-            // RECENTER TO CURRENT GPS LOCATION (TARGET RETICLE)
-            Surface(
-                onClick = {
-                    val hasFine = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.ACCESS_FINE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
-                    val hasCoarse = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.ACCESS_COARSE_LOCATION
-                    ) == PackageManager.PERMISSION_GRANTED
-                    val recenter: (LocationPoint) -> Unit = { point ->
-                        webViewInstance?.evaluateJavascript("window.recenterMap(${point.lat}, ${point.lng});", null)
-                    }
-                    if (hasFine || hasCoarse) {
-                        viewModel.requestCurrentGpsLocation(context, recenter)
-                    } else {
-                        gpsPermissionLauncher.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                    }
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = Asphalt900.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, RacingYellow500),
-                modifier = Modifier.size(40.dp).testTag("map_recenter_gps_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.MyLocation,
-                        contentDescription = "Mi ubicacion GPS",
-                        tint = RacingYellow500,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-
-            Surface(
-                onClick = {
-                    isSatellite = !isSatellite
-                    webViewInstance?.evaluateJavascript("window.setSatelliteLayer($isSatellite);", null)
-                },
-                shape = RoundedCornerShape(10.dp),
-                color = Asphalt900.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, Asphalt700),
-                modifier = Modifier.size(40.dp).testTag("map_toggle_layer_button")
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Default.Layers,
-                        contentDescription = if (isSatellite) "Mostrar mapa nocturno" else "Mostrar satelite",
-                        tint = if (isSatellite) Emerald500 else Stone100,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-            }
-
-            // FULLSCREEN TOGGLE BUTTON
-            if (onExpandToggle != null) {
-                Surface(
-                    onClick = onExpandToggle,
-                    shape = RoundedCornerShape(10.dp),
-                    color = Asphalt900.copy(alpha = 0.92f),
-                    border = BorderStroke(1.dp, Asphalt700),
-                    modifier = Modifier.size(40.dp).testTag("map_expand_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isExpanded) "Minimizar mapa" else "Maximizar mapa",
-                            tint = Stone100,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Default.MyLocation,
+                    contentDescription = "Mi ubicación GPS",
+                    tint = RacingYellow500,
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
 
@@ -428,6 +380,215 @@ fun LeafletDarkMapView(
 }
 
 /**
+ * Mapa de calles sin token para la pantalla principal de viajes. Mantiene el mismo
+ * contrato visual que Mapbox: origen, destino, ruta vial, GPS continuo y recentrado.
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun LeafletRideMap(
+    modifier: Modifier = Modifier,
+    currentMapStyle: LlegateMapStyle = LlegateMapStyle.STREETS,
+    origin: LocationPoint,
+    selectedDestination: LocationPoint?,
+    onMapCenterChanged: (Double, Double) -> Unit = { _, _ -> },
+    onRouteDistanceChanged: (Double?) -> Unit = {},
+    fitRouteRequest: Int = 0,
+    zoomInRequest: Int = 0,
+    zoomOutRequest: Int = 0,
+    gpsLocation: GpsLocation? = null,
+    followUserLocation: Boolean = true,
+    onUserMovedMap: () -> Unit = {},
+    enableDestinationSelection: Boolean = false
+) {
+    var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+    var isMapLoaded by remember { mutableStateOf(false) }
+    var mapError by remember { mutableStateOf(false) }
+    val currentOnMapCenterChanged by rememberUpdatedState(onMapCenterChanged)
+    val currentOnRouteDistanceChanged by rememberUpdatedState(onRouteDistanceChanged)
+    val currentOnUserMovedMap by rememberUpdatedState(onUserMovedMap)
+
+    LaunchedEffect(isMapLoaded, origin.lat, origin.lng, selectedDestination?.lat, selectedDestination?.lng) {
+        if (!isMapLoaded) return@LaunchedEffect
+        val destination = selectedDestination
+        webViewInstance?.evaluateJavascript(
+            "if (window.updateRoute) { window.updateRoute(${origin.lat}, ${origin.lng}, " +
+                "${destination?.lat ?: 0.0}, ${destination?.lng ?: 0.0}); }",
+            null
+        )
+    }
+
+    LaunchedEffect(isMapLoaded, gpsLocation?.timestampMillis, followUserLocation) {
+        val gps = gpsLocation ?: return@LaunchedEffect
+        if (!isMapLoaded || !followUserLocation) return@LaunchedEffect
+        webViewInstance?.evaluateJavascript(
+            "if (window.recenterMap) { window.recenterMap(${gps.latitude}, ${gps.longitude}, 16.2); }",
+            null
+        )
+    }
+
+    LaunchedEffect(isMapLoaded, currentMapStyle) {
+        if (!isMapLoaded) return@LaunchedEffect
+        webViewInstance?.evaluateJavascript(
+            "if (window.setMapStyle) { window.setMapStyle('${currentMapStyle.name.lowercase()}'); }",
+            null
+        )
+    }
+
+    LaunchedEffect(isMapLoaded, followUserLocation) {
+        if (!isMapLoaded) return@LaunchedEffect
+        webViewInstance?.evaluateJavascript(
+            "if (window.setFollowUserLocation) { window.setFollowUserLocation($followUserLocation); }",
+            null
+        )
+    }
+
+    LaunchedEffect(isMapLoaded, enableDestinationSelection) {
+        if (!isMapLoaded) return@LaunchedEffect
+        webViewInstance?.evaluateJavascript(
+            "if (window.setDestinationSelectionEnabled) { window.setDestinationSelectionEnabled($enableDestinationSelection); }",
+            null
+        )
+    }
+
+    LaunchedEffect(isMapLoaded, fitRouteRequest) {
+        if (!isMapLoaded || fitRouteRequest <= 0) return@LaunchedEffect
+        webViewInstance?.evaluateJavascript("if (window.fitRoute) { window.fitRoute(); }", null)
+    }
+
+    LaunchedEffect(isMapLoaded, zoomInRequest) {
+        if (!isMapLoaded || zoomInRequest <= 0) return@LaunchedEffect
+        webViewInstance?.evaluateJavascript("if (window.zoomInMap) { window.zoomInMap(); }", null)
+    }
+
+    LaunchedEffect(isMapLoaded, zoomOutRequest) {
+        if (!isMapLoaded || zoomOutRequest <= 0) return@LaunchedEffect
+        webViewInstance?.evaluateJavascript("if (window.zoomOutMap) { window.zoomOutMap(); }", null)
+    }
+
+    LaunchedEffect(Unit) {
+        delay(20_000L)
+        if (!isMapLoaded) mapError = true
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewInstance?.apply {
+                stopLoading()
+                removeJavascriptInterface("AndroidBridge")
+                destroy()
+            }
+            webViewInstance = null
+            isMapLoaded = false
+        }
+    }
+
+    Box(modifier = modifier.background(Asphalt950).testTag("leaflet_ride_map")) {
+        AndroidView(
+            modifier = Modifier.fillMaxSize(),
+            factory = { context ->
+                WebView(context).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                    setBackgroundColor(0xFF07090C.toInt())
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        cacheMode = WebSettings.LOAD_DEFAULT
+                        loadWithOverviewMode = true
+                        useWideViewPort = true
+                        displayZoomControls = false
+                        builtInZoomControls = false
+                        allowFileAccess = false
+                    }
+                    webChromeClient = WebChromeClient()
+                    webViewClient = object : WebViewClient() {
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: android.webkit.WebResourceRequest?,
+                            error: android.webkit.WebResourceError?
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                post { mapError = true }
+                            }
+                        }
+                    }
+                    val mapView = this
+                    addJavascriptInterface(
+                        RideMapBridge(
+                            onMapReady = { mapView.post { isMapLoaded = true; mapError = false } },
+                            onMapClicked = { lat, lng -> mapView.post { currentOnMapCenterChanged(lat, lng) } },
+                            onMapCenterChanged = { lat, lng -> mapView.post { currentOnMapCenterChanged(lat, lng) } },
+                            onUserMovedMap = { mapView.post { currentOnUserMovedMap() } },
+                            onRouteDistance = { distance -> mapView.post { currentOnRouteDistanceChanged(distance) } }
+                        ),
+                        "AndroidBridge"
+                    )
+                    loadDataWithBaseURL(
+                        null,
+                        generateLeafletHtml(
+                            originLat = origin.lat,
+                            originLng = origin.lng,
+                            destLat = selectedDestination?.lat ?: 0.0,
+                            destLng = selectedDestination?.lng ?: 0.0,
+                            isExpanded = true,
+                            enableDestinationSelection = enableDestinationSelection,
+                            initialMapStyle = currentMapStyle,
+                            initialFollowUserLocation = followUserLocation
+                        ),
+                        "text/html",
+                        "UTF-8",
+                        null
+                    )
+                    webViewInstance = this
+                }
+            },
+            update = { view -> webViewInstance = view }
+        )
+
+        AnimatedVisibility(
+            visible = !isMapLoaded,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Surface(
+                color = Asphalt900.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, Asphalt700)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (mapError) {
+                        Text(
+                            text = "No se pudieron cargar las calles. Revisa tu conexión.",
+                            color = Stone100,
+                            fontSize = 11.sp
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = RacingYellow500
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Cargando calles…",
+                            color = Stone100,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
  * Generates the Leaflet map. Street geometry and distance come from OSRM.
  * Uses CartoDB tiles for better street detail and naming in Venezuela.
  */
@@ -437,8 +598,11 @@ private fun generateLeafletHtml(
     destLat: Double,
     destLng: Double,
     isExpanded: Boolean,
-    enableDestinationSelection: Boolean
+    enableDestinationSelection: Boolean,
+    initialMapStyle: LlegateMapStyle = LlegateMapStyle.DARK,
+    initialFollowUserLocation: Boolean = true
 ): String {
+    val initialStyleName = initialMapStyle.name.lowercase()
     val expandedMapBottomPadding = if (isExpanded) 260 else 72
 
     return """
@@ -539,9 +703,12 @@ private fun generateLeafletHtml(
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
         var map, routeGlow, routeLine, originMarker, destMarker, vehiclesLayer;
-        var darkLayer, satelliteLayer, imageryReference, darkReference;
+        var darkLayer, streetLayer, satelliteLayer, imageryReference, darkReference;
         var routeRequestTimer, routeTimeoutTimer, routeController, routeSequence = 0;
         var destinationSelectionEnabled = $enableDestinationSelection;
+        var followUserLocation = $initialFollowUserLocation;
+        var userMovedMap = false;
+        var currentStyle = '$initialStyleName';
         var firstRoute = true;
         var currentOrigin = [$originLat, $originLng];
         var currentDest = [$destLat, $destLng];
@@ -552,9 +719,8 @@ private fun generateLeafletHtml(
                 attributionControl: true,
                 fadeAnimation: true,
                 inertia: true
-            }).setView(currentOrigin, 14);
+            }).setView(currentOrigin, 15);
 
-            // CARTODB TILES (Mejor detalle de calles en Venezuela)
             darkLayer = L.tileLayer(
                 'https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png',
                 {
@@ -567,6 +733,14 @@ private fun generateLeafletHtml(
                 'https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png',
                 { maxZoom: 20, subdomains: 'abcd', attribution: '' }
             );
+            streetLayer = L.tileLayer(
+                'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+                {
+                    maxZoom: 20,
+                    subdomains: 'abcd',
+                    attribution: '© OpenStreetMap contributors © CARTO'
+                }
+            );
             satelliteLayer = L.tileLayer(
                 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
                 {
@@ -578,9 +752,8 @@ private fun generateLeafletHtml(
                 'https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
                 { maxZoom: 19, attribution: '' }
             );
-            darkLayer.addTo(map);
-            darkReference.addTo(map);
             vehiclesLayer = L.layerGroup().addTo(map);
+            window.setMapStyle(currentStyle);
             drawRoute(currentOrigin, currentDest);
 
             map.on('click', function(e) {
@@ -588,9 +761,30 @@ private fun generateLeafletHtml(
                     selectDestination(e.latlng);
                 }
             });
+            map.on('dragstart', function() {
+                userMovedMap = true;
+                if (window.AndroidBridge && window.AndroidBridge.onUserMovedMap) {
+                    window.AndroidBridge.onUserMovedMap();
+                }
+            });
+            map.on('moveend', function() {
+                // El centro solo cambia el destino tras un arrastre del usuario.
+                // fitBounds, recentrado y animaciones programadas no deben sobrescribirlo.
+                if (!destinationSelectionEnabled || !userMovedMap) return;
+                userMovedMap = false;
+                var center = map.getCenter();
+                if (window.AndroidBridge && window.AndroidBridge.onMapCenterChanged) {
+                    window.AndroidBridge.onMapCenterChanged(center.lat, center.lng);
+                }
+            });
+            if (window.AndroidBridge && window.AndroidBridge.onMapReady) {
+                window.AndroidBridge.onMapReady();
+            }
         }
 
         function selectDestination(point) {
+            // El centro es la única fuente del pin; centrar aquí evita marcadores paralelos.
+            map.panTo(point, { animate: true, duration: 0.2 });
             if (window.AndroidBridge && window.AndroidBridge.onMapClicked) {
                 window.AndroidBridge.onMapClicked(point.lat, point.lng);
             }
@@ -618,16 +812,10 @@ private fun generateLeafletHtml(
                 if (!destMarker) {
                     destMarker = L.marker(dest, {
                         icon: destIcon,
-                        draggable: destinationSelectionEnabled,
-                        autoPan: true
+                        draggable: false
                     }).addTo(map);
-                    destMarker.on('dragend', function() {
-                        if (destinationSelectionEnabled) selectDestination(destMarker.getLatLng());
-                    });
                 } else {
                     destMarker.setLatLng(dest).setIcon(destIcon);
-                    if (destinationSelectionEnabled) destMarker.dragging.enable();
-                    else destMarker.dragging.disable();
                 }
             } else if (destMarker) {
                 map.removeLayer(destMarker);
@@ -727,29 +915,50 @@ private fun generateLeafletHtml(
             currentOrigin = [oLat, oLng];
             currentDest = [dLat, dLng];
             drawRoute(currentOrigin, currentDest);
-            if (!(dLat || dLng)) map.setView(currentOrigin, 14);
+            if (!(dLat || dLng) && !followUserLocation) map.setView(currentOrigin, 15);
         };
 
         window.setDestinationSelectionEnabled = function(enabled) {
             destinationSelectionEnabled = !!enabled;
-            if (destMarker) {
-                if (destinationSelectionEnabled) destMarker.dragging.enable();
-                else destMarker.dragging.disable();
+            if (!destinationSelectionEnabled) userMovedMap = false;
+        };
+
+        window.setMapStyle = function(style) {
+            if (!map) return;
+            currentStyle = style === 'streets' || style === 'satellite' ? style : 'dark';
+            map.removeLayer(darkLayer);
+            map.removeLayer(darkReference);
+            map.removeLayer(streetLayer);
+            map.removeLayer(satelliteLayer);
+            map.removeLayer(imageryReference);
+            if (currentStyle === 'streets') {
+                streetLayer.addTo(map);
+            } else if (currentStyle === 'satellite') {
+                satelliteLayer.addTo(map);
+                imageryReference.addTo(map);
+            } else {
+                darkLayer.addTo(map);
+                darkReference.addTo(map);
             }
         };
 
         window.setSatelliteLayer = function(enabled) {
+            window.setMapStyle(enabled ? 'satellite' : 'dark');
+        };
+
+        window.setFollowUserLocation = function(enabled) {
+            followUserLocation = !!enabled;
+        };
+
+        window.fitRoute = function() {
             if (!map) return;
-            if (enabled) {
-                map.removeLayer(darkLayer);
-                map.removeLayer(darkReference);
-                satelliteLayer.addTo(map);
-                imageryReference.addTo(map);
-            } else {
-                map.removeLayer(satelliteLayer);
-                map.removeLayer(imageryReference);
-                darkLayer.addTo(map);
-                darkReference.addTo(map);
+            var bounds = routeLine ? routeLine.getBounds() : L.latLngBounds([currentOrigin, currentDest]);
+            if (bounds.isValid()) {
+                map.fitBounds(bounds, {
+                    paddingTopLeft: [64, 80],
+                    paddingBottomRight: [64, $expandedMapBottomPadding],
+                    maxZoom: 16
+                });
             }
         };
 
@@ -778,9 +987,9 @@ private fun generateLeafletHtml(
             if (map) map.zoomOut();
         };
 
-        window.recenterMap = function(lat, lng) {
+        window.recenterMap = function(lat, lng, zoom) {
             if (map) {
-                map.flyTo([lat, lng], 15, { animate: true, duration: 1.2 });
+                map.flyTo([lat, lng], zoom || 16, { animate: true, duration: 0.85 });
             }
         };
 
@@ -791,8 +1000,49 @@ private fun generateLeafletHtml(
     """.trimIndent()
 }
 
+private class RideMapBridge(
+    private val onMapReady: () -> Unit,
+    private val onMapClicked: (Double, Double) -> Unit,
+    private val onMapCenterChanged: (Double, Double) -> Unit,
+    private val onUserMovedMap: () -> Unit,
+    private val onRouteDistance: (Double?) -> Unit
+) {
+    @JavascriptInterface
+    fun onMapReady() = onMapReady.invoke()
+
+    @JavascriptInterface
+    fun onMapClicked(lat: Double, lng: Double) {
+        if (lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0) {
+            onMapClicked.invoke(lat, lng)
+        }
+    }
+
+    @JavascriptInterface
+    fun onMapCenterChanged(lat: Double, lng: Double) {
+        if (lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0) {
+            onMapCenterChanged.invoke(lat, lng)
+        }
+    }
+
+    @JavascriptInterface
+    fun onUserMovedMap() = onUserMovedMap.invoke()
+
+    @JavascriptInterface
+    fun onRouteDistance(distanceKm: Double) {
+        if (distanceKm.isFinite() && distanceKm > 0.0) onRouteDistance.invoke(distanceKm)
+    }
+
+    @JavascriptInterface
+    fun onRouteUnavailable() = onRouteDistance.invoke(null)
+
+    @JavascriptInterface
+    @Suppress("UNUSED_PARAMETER")
+    fun onRouteStatus(status: String) = Unit
+}
+
 private class MapDestinationBridge(
     private val onMapClicked: (Double, Double) -> Unit,
+    private val onMapCenterChanged: (Double, Double) -> Unit,
     private val onRouteDistance: (Double?) -> Unit,
     private val onRouteStatus: (String) -> Unit
 ) {
@@ -800,6 +1050,13 @@ private class MapDestinationBridge(
     fun onMapClicked(lat: Double, lng: Double) {
         if (lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0) {
             onMapClicked.invoke(lat, lng)
+        }
+    }
+
+    @JavascriptInterface
+    fun onMapCenterChanged(lat: Double, lng: Double) {
+        if (lat.isFinite() && lng.isFinite() && lat in -90.0..90.0 && lng in -180.0..180.0) {
+            onMapCenterChanged.invoke(lat, lng)
         }
     }
 

@@ -5,6 +5,7 @@ import com.llegate.model.tarifaUsd
 import com.llegate.network.configFrom
 import com.llegate.network.sessionFrom
 import com.llegate.network.usuarioFrom
+import com.llegate.ui.screens.etiquetaEstadoServicio
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -47,6 +48,10 @@ class ApiPayloadTest {
 
     assertEquals(listOf("mototaxi", "taxi-pana", "delivery"),
       config.services.filter { it.estaEnLanzamiento }.map { it.slug })
+
+    assertEquals("Disponible", etiquetaEstadoServicio(mototaxi))
+    assertEquals("Fase 2", etiquetaEstadoServicio(minivan))
+    assertEquals("Próximamente", etiquetaEstadoServicio(minivan.copy(fase = null)))
 
     assertEquals(0.04, config.fareRules.perMinuteUsd, 0.0)
     assertTrue(config.fareRules.roundTripDoublesDistance)
@@ -93,7 +98,8 @@ class ApiPayloadTest {
         {"ok":true,
          "usuario":{"id":"3f2a","rol":"cliente","nombre":"Ana Pérez","telefono":"+584141234567",
                     "telefono_verificado":true,"email":null,"whatsapp":"+584141234567",
-                    "estado":"Aragua","ciudad":"Maracay","saldo_billetera":"7.50"},
+                    "estado":"Aragua","ciudad":"Maracay","saldo_billetera":"7.50",
+                    "foto_url":"https://lh3.googleusercontent.com/a/foto-de-prueba"},
          "conductor":null,
          "capacidades":{"puede_pedir_viajes":true,"puede_conducir":false}}
         """.trimIndent()
@@ -105,6 +111,7 @@ class ApiPayloadTest {
     assertNull(pasajero.conductor)
     assertTrue(pasajero.puedePedirViajes)
     assertFalse(pasajero.puedeConducir)
+    assertEquals("https://lh3.googleusercontent.com/a/foto-de-prueba", pasajero.fotoUrl)
 
     val piloto = usuarioFrom(
       JSONObject(
@@ -123,6 +130,23 @@ class ApiPayloadTest {
     assertTrue(piloto.conductor!!.aprobado)
     assertEquals("moto", piloto.conductor?.tipoVehiculo)
     assertTrue(piloto.puedeConducir)
+  }
+
+  @Test
+  fun `me no convierte un telefono nulo en texto null`() {
+    val usuario = usuarioFrom(
+      JSONObject(
+        """
+        {"ok":true,
+         "usuario":{"id":"3f2a","rol":"cliente","nombre":"Ana Pérez","telefono":null,
+                    "saldo_billetera":0},
+         "conductor":null,
+         "capacidades":{"puede_pedir_viajes":true,"puede_conducir":false}}
+        """.trimIndent()
+      )
+    )
+
+    assertEquals("", usuario.telefono)
   }
 
   @Test

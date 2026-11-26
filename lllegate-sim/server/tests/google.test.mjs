@@ -110,7 +110,7 @@ test("las claves de Google se guardan y no se piden en cada ingreso", async () =
 
 test("la etiqueta de rol coincide para web y app", () => {
   assert.equal(etiquetaRol({ rol: "cliente", es_conductor: false }), "Pasajero");
-  assert.equal(etiquetaRol({ rol: "admin", es_conductor: false }), "Administrador");
+  assert.equal(etiquetaRol({ rol: "admin", es_conductor: false }), "Superadmin");
   assert.equal(
     etiquetaRol({ rol: "conductor", es_conductor: true, tipo_vehiculo: "moto", puede_conducir: true }),
     "Piloto mototaxi",

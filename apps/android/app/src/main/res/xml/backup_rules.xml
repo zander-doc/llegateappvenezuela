@@ -7,4 +7,5 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="llegate_sesion.xml" />
+    <exclude domain="sharedpref" path="llegate_tracking.xml" />
 </full-backup-content>

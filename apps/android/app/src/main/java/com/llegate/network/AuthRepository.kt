@@ -29,7 +29,8 @@ data class Usuario(
   val saldoBilletera: Double,
   val conductor: Conductor?,
   val puedePedirViajes: Boolean,
-  val puedeConducir: Boolean
+  val puedeConducir: Boolean,
+  val fotoUrl: String? = null
 )
 
 internal fun sessionFrom(json: JSONObject): Session {
@@ -51,7 +52,7 @@ internal fun usuarioFrom(json: JSONObject): Usuario {
     id = perfil.stringOrNull("id").orEmpty(),
     rol = perfil.optString("rol", "cliente"),
     nombre = perfil.stringOrNull("nombre"),
-    telefono = perfil.optString("telefono"),
+    telefono = perfil.stringOrNull("telefono").orEmpty(),
     saldoBilletera = perfil.doubleOr("saldo_billetera", 0.0),
     conductor = conductor?.let {
       Conductor(
@@ -63,7 +64,9 @@ internal fun usuarioFrom(json: JSONObject): Usuario {
       )
     },
     puedePedirViajes = capacidades.boolOr("puede_pedir_viajes"),
-    puedeConducir = capacidades.boolOr("puede_conducir")
+    puedeConducir = capacidades.boolOr("puede_conducir"),
+    fotoUrl = perfil.stringOrNull("foto_url")
+      ?.takeIf { it.startsWith("https://", ignoreCase = true) }
   )
 }
 

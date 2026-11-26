@@ -19,8 +19,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.llegate.model.VEHICLE_CATEGORIES
+import com.llegate.model.ServiceType
 import com.llegate.model.VehicleCategory
+import com.llegate.model.vehicleCategoriesFor
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt800
 import com.llegate.ui.theme.Asphalt950
@@ -32,6 +33,7 @@ import java.util.Locale
 
 @Composable
 fun VehicleCategorySelector(
+    serviceType: ServiceType,
     selectedCategoryId: String?,
     bcvExchangeRate: Double,
     onCategorySelected: (VehicleCategory) -> Unit,
@@ -43,7 +45,11 @@ fun VehicleCategorySelector(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
-                text = "Elige la categoría",
+                text = when (serviceType) {
+                    ServiceType.MOTO -> "Elige tu moto"
+                    ServiceType.CAR -> "Elige tu carro"
+                    ServiceType.DELIVERY -> "Detalles del envío"
+                },
                 color = Stone100,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Black
@@ -55,7 +61,7 @@ fun VehicleCategorySelector(
             )
         }
 
-        VEHICLE_CATEGORIES.forEach { category ->
+        vehicleCategoriesFor(serviceType).forEach { category ->
             VehicleCategoryCard(
                 category = category,
                 isSelected = category.id == selectedCategoryId,

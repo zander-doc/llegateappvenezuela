@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +37,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.llegate.ui.components.UserAvatar
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt800
 import com.llegate.ui.theme.Asphalt900
@@ -76,6 +78,41 @@ fun ProfileScreen(uiState: LlegateUiState, viewModel: LlegateViewModel) {
       contentPadding = PaddingValues(16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+      item {
+        val cuenta = uiState.cuenta
+        Card(
+          colors = CardDefaults.cardColors(containerColor = Asphalt900),
+          shape = RoundedCornerShape(18.dp),
+          modifier = Modifier.fillMaxWidth().testTag("profile_identity_card")
+        ) {
+          Row(
+            modifier = Modifier.fillMaxWidth().padding(18.dp),
+            verticalAlignment = Alignment.CenterVertically
+          ) {
+            UserAvatar(photoUrl = cuenta?.fotoUrl, name = cuenta?.nombre, size = 64.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+              Text(
+                cuenta?.nombre?.takeIf { it.isNotBlank() } ?: "Mi cuenta",
+                color = Stone100,
+                fontWeight = FontWeight.Black,
+                fontSize = 18.sp
+              )
+              Spacer(Modifier.height(4.dp))
+              Text(
+                if (cuenta?.rol == "conductor") "Piloto Llégate" else "Pasajero Llégate",
+                color = NeonOrange400,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold
+              )
+              if (!cuenta?.telefono.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(cuenta.telefono, color = Stone400, fontSize = 12.sp)
+              }
+            }
+          }
+        }
+      }
       item {
         Text("DIRECCIONES FAVORITAS", color = NeonOrange400, fontWeight = FontWeight.Black, fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))

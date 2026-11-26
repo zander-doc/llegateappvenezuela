@@ -25,8 +25,10 @@ fun esNombrePersona(valor: String): Boolean = NOMBRE_PERSONA.matches(valor.trim(
 fun esReferenciaPagoMovil(valor: String): Boolean = REFERENCIA_PAGO_MOVIL.matches(valor.trim())
 
 fun enmascararTelefono(valor: String?): String {
-  val limpio = digitos(valor.orEmpty())
-  if (limpio.length < 6) return valor.orEmpty()
-  val prefijo = if (valor?.trim()?.startsWith("+") == true) "+${limpio.take(2)} " else ""
+  val texto = valor?.trim().orEmpty()
+  if (texto.isEmpty() || texto.equals("null", ignoreCase = true)) return "No disponible"
+  val limpio = digitos(texto)
+  if (limpio.length < 6) return texto
+  val prefijo = if (texto.startsWith("+")) "+${limpio.take(2)} " else ""
   return "$prefijo••• ${limpio.takeLast(4)}"
 }

@@ -1,9 +1,13 @@
 package com.llegate.ui.screens
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -51,6 +55,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Storefront
@@ -71,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,8 +97,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.llegate.R
 import com.llegate.BuildConfig
+import com.llegate.model.DemoPilotFleet
 import com.llegate.model.CityInfo
 import com.llegate.model.LocationPoint
 import com.llegate.model.SafeMeetingPoint
@@ -106,12 +116,16 @@ import com.llegate.network.Viaje
 import com.llegate.ui.components.CommunityAlertsSection
 import com.llegate.ui.navigation.BookingFlowState
 import com.llegate.ui.components.MapboxDarkMapScreen
+import com.llegate.ui.components.MapCameraControls
 import com.llegate.ui.components.LlegateMapStyle
 import com.llegate.ui.components.MapLayerSelectorButton
 import com.llegate.ui.components.MapDestinationCard
+import com.llegate.ui.components.distanciaGeodesicaMetros
+import com.llegate.ui.components.formatoDistanciaRuta
 import com.llegate.ui.components.SmartLocationSuggestionsSection
 import com.llegate.ui.components.SpeedStripes
 import com.llegate.ui.components.UpdateDialog
+import com.llegate.ui.components.UserAvatar
 import com.llegate.ui.components.VehicleCategorySelector
 import com.llegate.ui.theme.Asphalt600
 import com.llegate.ui.theme.Asphalt700
@@ -155,27 +169,32 @@ fun HomeScreen(
     isBookingFlowActive: Boolean,
     onBookingFlowActiveChange: (Boolean) -> Unit,
     recentDestinations: List<LocationPoint>,
+    visitedDestinations: List<LocationPoint>,
     onRecentDestination: (LocationPoint) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var searchQuery by remember { mutableStateOf("") }
     var showLocationPickerModal by remember { mutableStateOf(false) }
+    var showPrecisePermissionDialog by remember { mutableStateOf(false) }
     var fitRouteRequest by remember { mutableStateOf(0) }
-    var currentMapStyle by remember { mutableStateOf(LlegateMapStyle.DARK) }
-    var showFavoriteDestinations by remember { mutableStateOf(false) }
+    var zoomInRequest by remember { mutableStateOf(0) }
+    var zoomOutRequest by remember { mutableStateOf(0) }
+    var currentMapStyle by remember { mutableStateOf(LlegateMapStyle.STREETS) }
+    var followUserLocation by remember { mutableStateOf(true) }
+    var followDriverLocation by remember { mutableStateOf(true) }
+    var addressBookTab by remember { mutableStateOf(AddressBookTab.RECENT) }
     var updateInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var hasLocationPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.ACCESS_FINE_LOCATION
-            ) == PackageManager.PERMISSION_GRANTED ||
-                ContextCompat.checkSelfPermission(
-                    context,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                ) == PackageManager.PERMISSION_GRANTED
+            ) == PackageManager.PERMISSION_GRANTED
         )
+    }
+    val demoPilots = remember(uiState.origin) {
+        if (BuildConfig.DEBUG) DemoPilotFleet.nearby(uiState.origin) else emptyList()
     }
 
     LaunchedEffect(Unit) {
@@ -240,10 +259,45 @@ fun HomeScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        hasLocationPermission =
-            permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-                permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        viewModel.requestCurrentGpsLocation(context)
+        hasLocationPermission = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        if (hasLocationPermission) {
+            showPrecisePermissionDialog = false
+            viewModel.startLiveLocationTracking(context)
+        } else {
+            viewModel.stopLiveLocationTracking()
+            showPrecisePermissionDialog = true
+        }
+    }
+    val solicitarUbicacionPrecisa: () -> Unit = {
+        if (hasLocationPermission) viewModel.startLiveLocationTracking(context)
+        else permissionLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        )
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    hasLocationPermission = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (hasLocationPermission) viewModel.startLiveLocationTracking(context)
+                }
+                Lifecycle.Event.ON_STOP -> viewModel.stopLiveLocationTracking()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.stopLiveLocationTracking()
+        }
     }
 
     LaunchedEffect(isBookingFlowActive) {
@@ -252,15 +306,25 @@ fun HomeScreen(
 
     LaunchedEffect(Unit) {
         viewModel.refrescarFavoritos()
-        if (hasLocationPermission) {
-            viewModel.requestCurrentGpsLocation(context)
-        } else {
-            permissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
-                )
-            )
+        solicitarUbicacionPrecisa()
+    }
+
+    BackHandler(
+        enabled = isBookingFlowActive || uiState.showFullMapExpanded
+    ) {
+        when {
+            bookingFlowState is BookingFlowState.VehicleSelection -> {
+                onBookingFlowStateChange(BookingFlowState.MapPinPicker)
+            }
+            bookingFlowState is BookingFlowState.MapPinPicker && isBookingFlowActive -> {
+                onBookingFlowStateChange(BookingFlowState.SearchAddresses)
+                viewModel.toggleFullMapExpanded(false)
+            }
+            else -> {
+                onBookingFlowActiveChange(false)
+                onBookingFlowStateChange(BookingFlowState.SearchAddresses)
+                viewModel.toggleFullMapExpanded(false)
+            }
         }
     }
 
@@ -269,15 +333,16 @@ fun HomeScreen(
         bookingFlowState is BookingFlowState.SearchAddresses
     ) {
         AddressSearchScreen(
-            originText = uiState.origin.title.takeIf { it.isNotBlank() } ?: "Tu ubicación actual",
+            originText = direccionOrigenUi(uiState.origin),
             destinationText = uiState.destination.title
                 .takeIf { uiState.destination.tieneCoordenadas && it.isNotBlank() }
                 ?: "¿A dónde vas?",
             popularDestinations = uiState.currentPopularLocations,
             recentDestinations = recentDestinations,
+            visitedDestinations = visitedDestinations,
             favoriteDestinations = uiState.favoriteAddresses.map { it.asLocationPoint() },
-            showFavorites = showFavoriteDestinations,
-            onShowFavoritesChange = { showFavoriteDestinations = it },
+            addressBookTab = addressBookTab,
+            onAddressBookTabChange = { addressBookTab = it },
             onBackClick = {
                 onBookingFlowActiveChange(false)
                 onBookingFlowStateChange(BookingFlowState.SearchAddresses)
@@ -285,6 +350,7 @@ fun HomeScreen(
             },
             onOriginClick = { viewModel.requestCurrentGpsLocation(context) },
             onSelectFromMapClick = {
+                viewModel.updateDestination(uiState.origin)
                 onBookingFlowStateChange(BookingFlowState.MapPinPicker)
                 viewModel.toggleFullMapExpanded(true)
             },
@@ -294,6 +360,7 @@ fun HomeScreen(
                 onBookingFlowStateChange(BookingFlowState.MapPinPicker)
                 viewModel.toggleFullMapExpanded(true)
             },
+            originLocation = uiState.origin,
             modifier = modifier
         )
         return
@@ -316,84 +383,97 @@ fun HomeScreen(
                 currentMapStyle = currentMapStyle,
                 origin = uiState.origin,
                 selectedDestination = uiState.destination.takeIf { it.tieneCoordenadas },
+                demoPilots = demoPilots,
+                onFallbackToStreets = { currentMapStyle = LlegateMapStyle.STREETS },
                 onMapCenterChanged = { point ->
                     viewModel.updateDestinationFromMap(context, point.latitude(), point.longitude())
                 },
                 onRouteDistanceChanged = viewModel::updateRoadRouteDistance,
                 fitRouteRequest = fitRouteRequest,
-                locationPermissionGranted = hasLocationPermission
+                zoomInRequest = zoomInRequest,
+                zoomOutRequest = zoomOutRequest,
+                locationPermissionGranted = hasLocationPermission,
+                gpsLocation = uiState.gpsLocation,
+                followUserLocation = followUserLocation && bookingFlowState !is BookingFlowState.MapPinPicker,
+                onUserMovedMap = { followUserLocation = false },
+                enableDestinationSelection = bookingFlowState is BookingFlowState.MapPinPicker
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize(),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.offset(y = (-34).dp)
+            if (bookingFlowState is BookingFlowState.MapPinPicker) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Asphalt900.copy(alpha = 0.96f),
-                        border = BorderStroke(1.dp, Asphalt700),
-                        shadowElevation = 8.dp
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.offset(y = (-34).dp)
                     ) {
-                        Text(
-                            text = "DESTINO",
-                            color = Stone100,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Asphalt900.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, Asphalt700),
+                            shadowElevation = 8.dp
+                        ) {
+                            Text(
+                                text = "DESTINO",
+                                color = Stone100,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = "Centro del destino",
+                            tint = RacingRed500,
+                            modifier = Modifier.size(38.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Filled.LocationOn,
-                        contentDescription = "Centro del destino",
-                        tint = RacingRed500,
-                        modifier = Modifier.size(38.dp)
-                    )
                 }
             }
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = Asphalt900.copy(alpha = 0.94f),
-                border = BorderStroke(1.dp, Asphalt700),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, top = 48.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+            if (bookingFlowState is BookingFlowState.MapPinPicker) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Asphalt900.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, Asphalt700),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, top = 48.dp)
                 ) {
-                    androidx.compose.material3.IconButton(
-                        onClick = {
-                            onBookingFlowStateChange(BookingFlowState.SearchAddresses)
-                            viewModel.toggleFullMapExpanded(false)
-                        }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Volver",
-                        tint = Stone100,
-                        modifier = Modifier.size(22.dp)
-                    )
-                    }
-                    Column(modifier = Modifier.padding(start = 8.dp, end = 12.dp)) {
-                        Text(
-                            text = "Ubica tu destino en el mapa",
-                            color = Stone100,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Mueve el mapa para colocar el pin.",
-                            color = Stone400,
-                            fontSize = 12.sp
-                        )
+                        androidx.compose.material3.IconButton(
+                            onClick = {
+                                onBookingFlowStateChange(BookingFlowState.SearchAddresses)
+                                viewModel.toggleFullMapExpanded(false)
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Volver",
+                                tint = Stone100,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.padding(start = 8.dp, end = 12.dp)) {
+                            Text("Ubica tu destino en el mapa", color = Stone100, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                            Text("Mueve el mapa para colocar el pin.", color = Stone400, fontSize = 12.sp)
+                        }
                     }
                 }
+            } else {
+                FullMapHomeHeader(
+                    uiState = uiState,
+                    viewModel = viewModel,
+                    onClose = {
+                        onBookingFlowActiveChange(false)
+                        onBookingFlowStateChange(BookingFlowState.SearchAddresses)
+                        viewModel.toggleFullMapExpanded(false)
+                    },
+                    modifier = Modifier.align(Alignment.TopCenter).padding(16.dp)
+                )
             }
             MapLayerSelectorButton(
                 currentMapStyle = currentMapStyle,
@@ -402,6 +482,76 @@ fun HomeScreen(
                     .align(Alignment.TopEnd)
                     .padding(top = 124.dp, end = 16.dp)
             )
+            MapCameraControls(
+                onZoomIn = {
+                    followUserLocation = false
+                    zoomInRequest += 1
+                },
+                onZoomOut = {
+                    followUserLocation = false
+                    zoomOutRequest += 1
+                },
+                isExpanded = true,
+                onExpandToggle = {
+                    onBookingFlowStateChange(BookingFlowState.SearchAddresses)
+                    viewModel.toggleFullMapExpanded(false)
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 184.dp, end = 16.dp)
+            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Asphalt900.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, Asphalt700),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 184.dp, start = 16.dp)
+                    .testTag("full_map_gps_chip")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MyLocation,
+                        contentDescription = null,
+                        tint = if (uiState.gpsLocation != null) Emerald500 else RacingYellow500,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = uiState.gpsLocation?.let {
+                            "GPS ±${it.accuracyMeters.roundToInt()} m"
+                        } ?: if (uiState.isFetchingGps) "Buscando GPS…" else "GPS inactivo",
+                        color = Stone100,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            if (bookingFlowState !is BookingFlowState.MapPinPicker) {
+                Surface(
+                    onClick = { followUserLocation = true },
+                    shape = CircleShape,
+                    color = RacingYellow500,
+                    shadowElevation = 8.dp,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 16.dp)
+                        .size(48.dp)
+                        .testTag("full_map_recenter_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.MyLocation,
+                            contentDescription = "Seguir mi ubicación",
+                            tint = Asphalt950,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                }
+            }
             if (bookingFlowState is BookingFlowState.VehicleSelection) {
                 Surface(
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
@@ -455,11 +605,41 @@ fun HomeScreen(
                             )
                         } else {
                             VehicleCategorySelector(
+                                serviceType = uiState.selectedService,
                                 selectedCategoryId = uiState.selectedVehicleCategoryId,
                                 bcvExchangeRate = uiState.bcvExchangeRate,
                                 onCategorySelected = viewModel::selectVehicleCategory,
                                 modifier = Modifier.fillMaxWidth()
                             )
+                        }
+                        demoPilots.firstOrNull { it.serviceType == uiState.selectedService }?.let { pilot ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Asphalt900,
+                                border = BorderStroke(1.dp, Asphalt700),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("demo_pilot_${pilot.serviceType.name.lowercase()}")
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "PILOTO DEMO · SOLO PRUEBAS",
+                                        color = RacingYellow500,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Black
+                                    )
+                                    Text(
+                                        text = "${pilot.name} · ${pilot.vehicleDescription}",
+                                        color = Stone100,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "ETA simulada: ${pilot.etaMinutes} min · no se enviará una solicitud real",
+                                        color = Stone400,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
                         }
                         Button(
                             onClick = { viewModel.openBooking(uiState.selectedService) },
@@ -481,7 +661,20 @@ fun HomeScreen(
                         }
                     }
                 }
-            } else {
+            } else if (bookingFlowState is BookingFlowState.MapPinPicker) {
+                val origenYDestinoCoinciden = uiState.origin.tieneCoordenadas &&
+                    uiState.destination.tieneCoordenadas &&
+                    distanciaGeodesicaMetros(
+                        uiState.origin.lat,
+                        uiState.origin.lng,
+                        uiState.destination.lat,
+                        uiState.destination.lng
+                    ) <= 50.0
+                val mensajeValidacion = if (origenYDestinoCoinciden) {
+                    "El destino está demasiado cerca del origen. Elige otro punto del mapa."
+                } else {
+                    null
+                }
                 MapDestinationCard(
                     streetName = uiState.destination.title
                             .takeUnless {
@@ -493,17 +686,23 @@ fun HomeScreen(
                     sectorName = uiState.destination.subtitle
                         .takeUnless { it.isBlank() || it.contains(Regex("-?\\d+\\.\\d+")) }
                         ?: "${uiState.destination.cityName}, ${uiState.destination.stateName}",
-                    distanceText = uiState.routeDistanceKm?.let {
-                        "Ruta por calles: ${String.format(java.util.Locale.US, "%.1f", it)} km"
-                    } ?: selectedEstimate?.distanceKm?.let {
-                        "Distancia estimada: ${String.format(java.util.Locale.US, "%.1f", it)} km"
-                    } ?: "Calculando distancia…",
+                    distanceText = if (origenYDestinoCoinciden) {
+                        "Origen y destino coinciden"
+                    } else {
+                        uiState.routeDistanceKm
+                            ?.takeIf { it.isFinite() && it > 0.0 }
+                            ?.let { "Ruta por calles: ${formatoDistanciaRuta(it)}" }
+                            ?: selectedEstimate?.distanceKm
+                                ?.takeIf { it > 0.0 }
+                                ?.let { "Distancia estimada: ${formatoDistanciaRuta(it)}" }
+                            ?: "Calculando distancia…"
+                    },
                     estimatedPriceUsd = selectedEstimate?.priceUsd ?: 0.0,
-                    confirmEnabled = selectedEstimate != null,
-                    suggestedDestinations = uiState.currentPopularLocations,
-                    onSuggestedDestinationClick = viewModel::updateDestination,
+                    confirmEnabled = selectedEstimate != null && !origenYDestinoCoinciden,
+                    validationMessage = mensajeValidacion,
                     onConfirmClick = {
                         onRecentDestination(uiState.destination)
+                        followUserLocation = false
                         fitRouteRequest += 1
                         onBookingFlowStateChange(BookingFlowState.VehicleSelection)
                     },
@@ -524,55 +723,27 @@ fun HomeScreen(
             .background(Asphalt950)
     ) {
         if (!uiState.isDriverMode) {
-            HomeDashboardScreen(
-                userName = uiState.cuenta?.nombre.orEmpty(),
-                userBalance = uiState.billetera?.disponibleUsd
-                    ?: uiState.cuenta?.saldoBilletera
-                    ?: 0.0,
-                partners = uiState.automotivePartners,
-                showDriverMode = uiState.cuenta?.rol == "conductor",
-                onServiceClick = { service ->
-                    when (service) {
-                        "car" -> {
-                            viewModel.selectService(ServiceType.CAR)
-                            onBookingFlowActiveChange(true)
-                            onBookingFlowStateChange(BookingFlowState.SearchAddresses)
-                        }
-                        "moto" -> {
-                            viewModel.selectService(ServiceType.MOTO)
-                            onBookingFlowActiveChange(true)
-                            onBookingFlowStateChange(BookingFlowState.SearchAddresses)
-                        }
-                        "delivery" -> {
-                            viewModel.selectService(ServiceType.DELIVERY)
-                            onBookingFlowActiveChange(true)
-                            onBookingFlowStateChange(BookingFlowState.SearchAddresses)
-                        }
-                        "schedule", "other" -> {
-                            onBookingFlowActiveChange(true)
-                            onBookingFlowStateChange(BookingFlowState.SearchAddresses)
-                        }
-                        "all" -> viewModel.showCitySelector(true)
-                    }
-                },
+            PassengerMapHomeScreen(
+                uiState = uiState,
+                currentMapStyle = currentMapStyle,
+                hasLocationPermission = hasLocationPermission,
+                onMapStyleSelected = { currentMapStyle = it },
                 onSearchClick = {
                     onBookingFlowActiveChange(true)
                     onBookingFlowStateChange(BookingFlowState.SearchAddresses)
                 },
-                onRechargeClick = { viewModel.mostrarRecarga(true) },
+                onServiceSelected = viewModel::selectService,
                 onAccountClick = { viewModel.mostrarCuenta(true) },
                 onDriverModeClick = { viewModel.toggleDriverMode(true) },
-                onTabSelected = { tab ->
-                    when (tab) {
-                        "inicio" -> {
-                            onBookingFlowActiveChange(false)
-                            viewModel.navigateToHome()
-                        }
-                        "recargas" -> viewModel.mostrarRecarga(true)
-                        "historial" -> viewModel.openTripHistory()
-                        "perfil" -> viewModel.openProfile()
-                    }
-                }
+                onEnableLocationClick = solicitarUbicacionPrecisa,
+                onRecenterClick = { viewModel.requestCurrentGpsLocation(context) },
+                onHistoryClick = viewModel::openTripHistory,
+                onProfileClick = viewModel::openProfile,
+                onTripDetailsClick = {
+                    onBookingFlowActiveChange(true)
+                    onBookingFlowStateChange(BookingFlowState.VehicleSelection)
+                },
+                modifier = modifier
             )
         } else {
         // 1. Dark Mapbox map behind the floating HomeScreen controls.
@@ -581,8 +752,56 @@ fun HomeScreen(
                 .fillMaxWidth()
                 .height(410.dp),
             currentMapStyle = currentMapStyle,
-            locationPermissionGranted = hasLocationPermission
+            onFallbackToStreets = { currentMapStyle = LlegateMapStyle.STREETS },
+            zoomInRequest = zoomInRequest,
+            zoomOutRequest = zoomOutRequest,
+            locationPermissionGranted = hasLocationPermission,
+            gpsLocation = uiState.gpsLocation,
+            followUserLocation = followDriverLocation,
+            onUserMovedMap = { followDriverLocation = false }
         )
+        MapLayerSelectorButton(
+            currentMapStyle = currentMapStyle,
+            onMapStyleSelected = { currentMapStyle = it },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 78.dp, end = 16.dp)
+        )
+        MapCameraControls(
+            onZoomIn = {
+                followDriverLocation = false
+                zoomInRequest += 1
+            },
+            onZoomOut = {
+                followDriverLocation = false
+                zoomOutRequest += 1
+            },
+            isExpanded = false,
+            onExpandToggle = { viewModel.toggleFullMapExpanded(true) },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 16.dp)
+        )
+        Surface(
+            onClick = { followDriverLocation = true },
+            shape = CircleShape,
+            color = RacingYellow500,
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 16.dp)
+                .size(46.dp)
+                .testTag("driver_gps_recenter_button")
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = Icons.Filled.MyLocation,
+                    contentDescription = "Seguir mi ubicación",
+                    tint = Asphalt950,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
 
         // 2. FLOATING TOP HEADER OVER THE MAP (MATCHING ATTACHED SCREENSHOT)
         Column(
@@ -716,11 +935,11 @@ fun HomeScreen(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = "Mi cuenta",
-                            tint = Stone100,
-                            modifier = Modifier.size(15.dp)
+                        UserAvatar(
+                            photoUrl = uiState.cuenta?.fotoUrl,
+                            name = uiState.cuenta?.nombre,
+                            size = 27.dp,
+                            modifier = Modifier.padding(2.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
@@ -840,6 +1059,44 @@ fun HomeScreen(
                 }
             }
 
+            if (uiState.isDriverMode) {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("driver_mode_status_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Asphalt950),
+                        border = BorderStroke(1.dp, RacingYellow500)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = "MODO PILOTO",
+                                color = RacingYellow500,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Black,
+                                letterSpacing = 1.sp
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = uiState.servicioConductor?.titulo ?: "Servicio de conductor",
+                                color = Stone100,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Los viajes disponibles aparecen abajo. Cambia a Pasajero para solicitar un viaje.",
+                                color = Stone400,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (!uiState.isDriverMode) {
             // RECOGIDA & DESTINO CARD (FROM SCREENSHOT)
             item {
                 Card(
@@ -1120,6 +1377,7 @@ fun HomeScreen(
             if (uiState.selectedService == ServiceType.MOTO || uiState.selectedService == ServiceType.CAR) {
                 item {
                     VehicleCategorySelector(
+                        serviceType = uiState.selectedService,
                         selectedCategoryId = uiState.selectedVehicleCategoryId,
                         bcvExchangeRate = uiState.bcvExchangeRate,
                         onCategorySelected = viewModel::selectVehicleCategory,
@@ -1334,6 +1592,8 @@ fun HomeScreen(
                 }
             }
 
+            }
+
             // VIAJES DISPONIBLES PARA CONDUCTORES
             if (uiState.isDriverMode) {
                 item {
@@ -1442,7 +1702,7 @@ fun HomeScreen(
                             border = BorderStroke(1.dp, Asphalt700)
                         ) {
                             Text(
-                                text = "Fase 2 de Expansión",
+                                text = "Próximamente",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = RacingYellow500,
@@ -1457,18 +1717,22 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        UpcomingServiceItem(
-                            service = uiState.upcomingServices[0], // Vans
-                            icon = Icons.Default.AirportShuttle,
-                            modifier = Modifier.weight(1f),
-                            onClick = { viewModel.showUpcomingDialog(uiState.upcomingServices[0]) }
-                        )
-                        UpcomingServiceItem(
-                            service = uiState.upcomingServices[1], // Buses
-                            icon = Icons.Default.DirectionsBus,
-                            modifier = Modifier.weight(1f),
-                            onClick = { viewModel.showUpcomingDialog(uiState.upcomingServices[1]) }
-                        )
+                        uiState.upcomingServices.getOrNull(0)?.let { servicio ->
+                            UpcomingServiceItem(
+                                service = servicio,
+                                icon = Icons.Default.AirportShuttle,
+                                modifier = Modifier.weight(1f),
+                                onClick = { viewModel.showUpcomingDialog(servicio) }
+                            )
+                        }
+                        uiState.upcomingServices.getOrNull(1)?.let { servicio ->
+                            UpcomingServiceItem(
+                                service = servicio,
+                                icon = Icons.Default.DirectionsBus,
+                                modifier = Modifier.weight(1f),
+                                onClick = { viewModel.showUpcomingDialog(servicio) }
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -1477,18 +1741,22 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        UpcomingServiceItem(
-                            service = uiState.upcomingServices[2], // Repuestos
-                            icon = Icons.Default.Storefront,
-                            modifier = Modifier.weight(1f),
-                            onClick = { viewModel.showUpcomingDialog(uiState.upcomingServices[2]) }
-                        )
-                        UpcomingServiceItem(
-                            service = uiState.upcomingServices[3], // Grúas
-                            icon = Icons.Default.DirectionsCar,
-                            modifier = Modifier.weight(1f),
-                            onClick = { viewModel.showUpcomingDialog(uiState.upcomingServices[3]) }
-                        )
+                        uiState.upcomingServices.getOrNull(2)?.let { servicio ->
+                            UpcomingServiceItem(
+                                service = servicio,
+                                icon = Icons.Default.Storefront,
+                                modifier = Modifier.weight(1f),
+                                onClick = { viewModel.showUpcomingDialog(servicio) }
+                            )
+                        }
+                        uiState.upcomingServices.getOrNull(3)?.let { servicio ->
+                            UpcomingServiceItem(
+                                service = servicio,
+                                icon = Icons.Default.DirectionsCar,
+                                modifier = Modifier.weight(1f),
+                                onClick = { viewModel.showUpcomingDialog(servicio) }
+                            )
+                        }
                     }
                 }
             }
@@ -1767,139 +2035,107 @@ fun HomeScreen(
         )
     }
 
-    // HOJA DE CUENTA: datos reales de /auth/me y /wallet/billetera
+    // HOJA DE CUENTA: datos reales de /auth/me; la billetera solo aplica a pilotos.
     if (uiState.showCuentaModal) {
         val cuenta = uiState.cuenta
         val piloto = cuenta?.conductor
-        val billetera = uiState.billetera
+        val esPiloto = cuenta?.rol == "conductor"
+        val billetera = if (esPiloto) uiState.billetera else null
         val disponible = billetera?.disponibleUsd ?: cuenta?.saldoBilletera ?: 0.0
         AlertDialog(
             onDismissRequest = { viewModel.mostrarCuenta(false) },
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { viewModel.mostrarRecarga(true) },
-                        colors = ButtonDefaults.buttonColors(containerColor = NeonOrange500),
-                        modifier = Modifier.testTag("btn_abrir_recarga")
-                    ) {
-                        Text("Recargar", color = Asphalt950, fontWeight = FontWeight.Black)
+                    if (esPiloto) {
+                        Button(
+                            onClick = { viewModel.mostrarCuenta(false); viewModel.mostrarRecarga(true) },
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonOrange500),
+                            modifier = Modifier.testTag("btn_abrir_recarga")
+                        ) { Text("Recargar", color = Asphalt950, fontWeight = FontWeight.Black) }
                     }
                     Button(
                         onClick = { viewModel.cerrarSesion() },
                         colors = ButtonDefaults.buttonColors(containerColor = RacingRed500),
                         modifier = Modifier.testTag("btn_cerrar_sesion")
-                    ) {
-                        Text("Cerrar sesión", color = Stone100, fontWeight = FontWeight.Black)
-                    }
+                    ) { Text("Cerrar sesión", color = Stone100, fontWeight = FontWeight.Black) }
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel.mostrarCuenta(false) }) {
-                    Text("Volver", color = Stone400)
-                }
+                TextButton(onClick = { viewModel.mostrarCuenta(false) }) { Text("Volver", color = Stone400) }
             },
             containerColor = Asphalt900,
             title = {
-                Column {
-                    Text(
-                        text = cuenta?.nombre?.takeIf { it.isNotBlank() } ?: "Mi cuenta",
-                        fontWeight = FontWeight.Black,
-                        fontFamily = LlegateHeading,
-                        fontSize = 18.sp,
-                        color = Stone100
-                    )
-                    Text(
-                        text = if (cuenta?.rol == "conductor") "Piloto Llégate" else "Pasajero Llégate",
-                        fontSize = 12.sp,
-                        color = NeonOrange400
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    UserAvatar(photoUrl = cuenta?.fotoUrl, name = cuenta?.nombre, size = 46.dp)
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = cuenta?.nombre?.takeIf { it.isNotBlank() } ?: "Mi cuenta",
+                            fontWeight = FontWeight.Black,
+                            fontFamily = LlegateHeading,
+                            fontSize = 18.sp,
+                            color = Stone100
+                        )
+                        Text(
+                            text = if (esPiloto) "Piloto Llégate" else "Pasajero Llégate",
+                            fontSize = 12.sp,
+                            color = NeonOrange400
+                        )
+                    }
                 }
             },
             text = {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    FilaCuenta(etiqueta = "Saldo disponible", valor = usd(disponible), destacado = true, numero = true)
-                    if (billetera != null && billetera.reservadoUsd > 0.0) {
-                        FilaCuenta(
-                            etiqueta = "Reservado por comisiones",
-                            valor = usd(billetera.reservadoUsd),
-                            numero = true
-                        )
-                    }
-                    if (billetera != null && billetera.estado != "activo") {
-                        Text(
-                            text = when (billetera.estado) {
-                                "saldo_bajo" -> "Te queda poco saldo: recarga antes de pedir un viaje con Saldo Llégate."
-                                else -> "Sin saldo disponible. Recarga para pagar viajes desde la app."
-                            },
-                            fontSize = 11.sp,
-                            color = RacingRed500
-                        )
-                    }
-                    if (cuenta?.rol == "cliente") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(
-                                onClick = { viewModel.openProfile() },
-                                modifier = Modifier.testTag("open_profile")
-                            ) {
-                                Text("Favoritos", color = NeonOrange400)
-                            }
-                            TextButton(
-                                onClick = { viewModel.openReferrals() },
-                                modifier = Modifier.testTag("open_referrals")
-                            ) {
-                                Text("Invita a tus panas", color = NeonOrange400)
-                            }
+                    if (esPiloto) {
+                        FilaCuenta(etiqueta = "Saldo disponible", valor = usd(disponible), destacado = true, numero = true)
+                        if (billetera != null && billetera.reservadoUsd > 0.0) {
+                            FilaCuenta(etiqueta = "Reservado por comisiones", valor = usd(billetera.reservadoUsd), numero = true)
                         }
-                    }
-                    Text(
-                        text = "La comisión del ${comisionTexto(uiState)} se descuenta del saldo al completar cada viaje. " +
-                            "No hay mensualidad. Las recargas empiezan en ${usd(recargaMinimaUi(uiState))} " +
-                            "y se aprueban en unos ${slaMinutosUi(uiState)} minutos.",
-                        fontSize = 11.sp,
-                        color = Stone400
-                    )
-                    HorizontalDivider(color = Asphalt700)
-                    if (billetera != null) {
+                        if (billetera != null && billetera.estado != "activo") {
+                            Text(
+                                text = if (billetera.estado == "saldo_bajo") "Te queda poco saldo: recarga antes de conducir." else "Sin saldo disponible. Recarga para conducir.",
+                                fontSize = 11.sp,
+                                color = RacingRed500
+                            )
+                        }
+                        Text(
+                            text = "La comisión del ${comisionTexto(uiState)} se descuenta del saldo al completar cada viaje. " +
+                                "Las recargas empiezan en ${usd(recargaMinimaUi(uiState))}.",
+                            fontSize = 11.sp,
+                            color = Stone400
+                        )
+                        HorizontalDivider(color = Asphalt700)
                         val recientes = uiState.movimientos.take(3)
                         Text(
                             text = if (recientes.isEmpty()) "Aún no hay movimientos." else "Últimos movimientos",
-                            fontSize = 11.sp,
-                            fontFamily = LlegateBody,
-                            color = Stone400
+                            fontSize = 11.sp, fontFamily = LlegateBody, color = Stone400
                         )
                         recientes.forEach { FilaMovimiento(it) }
                         HorizontalDivider(color = Asphalt700)
                     }
-                    FilaCuenta(
-                        etiqueta = "Teléfono",
-                        valor = enmascararTelefono(cuenta?.telefono),
-                        numero = true
-                    )
+                    FilaCuenta(etiqueta = "Teléfono", valor = enmascararTelefono(cuenta?.telefono), numero = true)
                     if (piloto != null) {
                         val estadoPiloto = when (piloto.verificacion) {
                             "aprobado" -> "Aprobado y activo"
                             "rechazado" -> "Rechazado"
                             else -> "Por revisar"
                         }
-                        FilaCuenta(
-                            etiqueta = "Verificación piloto",
-                            valor = if (piloto.aprobado) estadoPiloto else "$estadoPiloto • envía tus documentos para conducir"
-                        )
-                        val vehiculo = listOf(piloto.tipoVehiculo, piloto.placa)
-                            .filter { !it.isNullOrBlank() }
-                            .joinToString(" • ")
-                        if (vehiculo.isNotBlank()) {
-                            FilaCuenta(etiqueta = "Vehículo", valor = vehiculo)
-                        }
+                        FilaCuenta(etiqueta = "Verificación piloto", valor = if (piloto.aprobado) estadoPiloto else "$estadoPiloto • envía tus documentos para conducir")
+                        val vehiculo = listOf(piloto.tipoVehiculo, piloto.placa).filter { !it.isNullOrBlank() }.joinToString(" • ")
+                        if (vehiculo.isNotBlank()) FilaCuenta(etiqueta = "Vehículo", valor = vehiculo)
                         if (!piloto.aprobado && !piloto.motivoRechazo.isNullOrBlank()) {
-                            Text(
-                                text = "Motivo: ${piloto.motivoRechazo}",
-                                fontSize = 11.sp,
-                                color = RacingRed500
-                            )
+                            Text(text = "Motivo: ${piloto.motivoRechazo}", fontSize = 11.sp, color = RacingRed500)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { viewModel.openProfile() }, modifier = Modifier.testTag("open_profile")) {
+                            Text("Mi perfil", color = NeonOrange400)
+                        }
+                        TextButton(onClick = { viewModel.openReferrals() }, modifier = Modifier.testTag("open_referrals")) {
+                            Text("Invita a tus panas", color = NeonOrange400)
                         }
                     }
                 }
@@ -1907,9 +2143,38 @@ fun HomeScreen(
         )
     }
 
-    // HOJA DE RECARGA: /payments/intents + reporte de referencia, igual que la web
-    if (uiState.showRecargaModal) {
+    // HOJA DE RECARGA: /payments/intents + reporte de referencia, exclusiva de pilotos.
+    if (uiState.showRecargaModal && uiState.cuenta?.rol == "conductor") {
         RecargaSheet(uiState = uiState, viewModel = viewModel)
+    }
+
+    if (showPrecisePermissionDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrecisePermissionDialog = false },
+            title = { Text("Necesitamos ubicación precisa", color = Stone100, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Para mostrarte calles, tu recogida y el destino correctos, activa “Ubicación precisa” en los permisos de Llégate. La ubicación aproximada no es suficiente.",
+                    color = Stone400,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showPrecisePermissionDialog = false
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.fromParts("package", context.packageName, null)
+                        )
+                    )
+                }) { Text("Abrir Ajustes", color = RacingYellow500, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showPrecisePermissionDialog = false }) { Text("Ahora no", color = Stone400) }
+            },
+            containerColor = Asphalt900
+        )
     }
 
     // MODAL: LOCATION SEARCH PICKER
@@ -2020,6 +2285,86 @@ fun HomeScreen(
         )
     }
 
+}
+
+internal fun direccionOrigenUi(origen: LocationPoint): String {
+    val partes = listOf(origen.title.trim(), origen.subtitle.trim())
+        .filter { it.isNotBlank() }
+        .distinct()
+    val sinDuplicado = if (
+        partes.size > 1 &&
+        (partes[1].startsWith("${partes[0]}, ") || partes[0].startsWith("${partes[1]}, "))
+    ) {
+        listOf(partes.maxBy { it.length })
+    } else {
+        partes
+    }
+    return sinDuplicado.joinToString(", ")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullMapHomeHeader(
+    uiState: LlegateUiState,
+    viewModel: LlegateViewModel,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = Asphalt950.copy(alpha = 0.96f),
+        border = BorderStroke(1.dp, Asphalt700),
+        shadowElevation = 10.dp,
+        modifier = modifier.fillMaxWidth().testTag("full_map_home_header")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                painter = painterResource(R.drawable.ic_llegate_round_logo),
+                contentDescription = "Llégate",
+                modifier = Modifier.size(36.dp).clip(CircleShape),
+                contentScale = ContentScale.Fit
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Asphalt800,
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(modifier = Modifier.padding(3.dp)) {
+                    Surface(
+                        onClick = { viewModel.toggleDriverMode(false) },
+                        shape = RoundedCornerShape(15.dp),
+                        color = if (!uiState.isDriverMode) RacingYellow500 else Color.Transparent,
+                        modifier = Modifier.weight(1f).testTag("full_map_mode_passenger")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                            Text("Pasajero", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (!uiState.isDriverMode) Asphalt950 else Stone400)
+                        }
+                    }
+                    if (uiState.cuenta?.rol == "conductor") {
+                        Surface(
+                            onClick = { viewModel.toggleDriverMode(true) },
+                            shape = RoundedCornerShape(15.dp),
+                            color = if (uiState.isDriverMode) RacingYellow500 else Color.Transparent,
+                            modifier = Modifier.weight(1f).testTag("full_map_mode_driver")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp)) {
+                                Text("Piloto", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (uiState.isDriverMode) Asphalt950 else Stone400)
+                            }
+                        }
+                    } else {
+                        Box(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+            androidx.compose.material3.IconButton(onClick = onClose, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver al inicio", tint = Stone100)
+            }
+        }
+    }
 }
 
 @Composable

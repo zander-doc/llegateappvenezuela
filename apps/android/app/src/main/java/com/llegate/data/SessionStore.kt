@@ -53,11 +53,11 @@ class SessionStore(context: Context) {
     if (!prefs.edit().clear().commit()) {
       throw IllegalStateException("No se pudo borrar la sesión local")
     }
-    try {
+    // Las credenciales ya están borradas. Si el keystore no permite eliminar la
+    // clave, no se debe impedir cerrar sesión ni dejar datos privados en pantalla.
+    runCatching {
       val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
       if (keyStore.containsAlias(KEY_ALIAS)) keyStore.deleteEntry(KEY_ALIAS)
-    } catch (error: Exception) {
-      throw IllegalStateException("No se pudo eliminar la clave de sesión", error)
     }
   }
 

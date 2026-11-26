@@ -4,6 +4,7 @@
 import "./setup.mjs";
 import assert from "node:assert/strict";
 import { copyFile, mkdir, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import {
@@ -21,7 +22,9 @@ import {
 
 const PUERTO = 55436;
 const DIR_DATOS = join(root, ".pg-data-backup");
-const DIR_RESPALDOS = join(root, ".backups-test");
+// Cada ejecución usa un directorio temporal único: nunca borra fixtures versionados
+// ni deja un respaldo de una corrida anterior que haga fallar la siguiente.
+const DIR_RESPALDOS = join(tmpdir(), `llegate-respaldos-${process.pid}`);
 const ORIGEN = "llegate_respaldo_origen";
 const DESTINO = "llegate_respaldo_destino";
 const USUARIO = "11111111-1111-1111-1111-111111111111";
@@ -52,6 +55,7 @@ async function registrarMigraciones(cliente, migraciones) {
 }
 
 before(async () => {
+  await rm(DIR_RESPALDOS, { recursive: true, force: true });
   ({ pg } = await iniciarPostgres({ puerto: PUERTO, base: ORIGEN, datos: DIR_DATOS }));
 
   const admin = pg.getPgClient("postgres", "localhost");
@@ -113,8 +117,8 @@ after(async () => {
   if (clienteOrigen) await clienteOrigen.end().catch(() => {});
   if (clienteDestino) await clienteDestino.end().catch(() => {});
   if (pg) await pg.stop().catch(() => {});
-  await rm(DIR_DATOS, { recursive: true, force: true });
-  await rm(DIR_RESPALDOS, { recursive: true, force: true });
+  await rm(DIR_DATOS, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
+  await rm(DIR_RESPALDOS, { recursive: true, force: true, maxRetries: 10, retryDelay: 250 });
 });
 
 test("el respaldo guarda datos, migraciones y conteos verificables", async () => {
