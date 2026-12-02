@@ -79,12 +79,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.llegate.R
+import com.llegate.BuildConfig
+import com.llegate.model.DemoPilotFleet
 import com.llegate.model.LocationPoint
 import com.llegate.model.PaymentMethod
 import com.llegate.model.PriceEstimate
+import com.llegate.model.RoadRouteInfo
 import com.llegate.model.ServiceType
 import com.llegate.ui.components.LlegateMapStyle
 import com.llegate.ui.components.NativeRideMapView
+import com.llegate.ui.components.RoadGuidanceCard
 import com.llegate.ui.components.SpeedStripes
 import com.llegate.ui.components.VehicleCategorySelector
 import com.llegate.ui.theme.Asphalt600
@@ -124,6 +128,13 @@ fun RequestRideScreen(
     val context = LocalContext.current
     var isMapExpanded by remember { mutableStateOf(false) }
     var currentMapStyle by remember { mutableStateOf(LlegateMapStyle.DARK) }
+    var showDemoPilotSimulation by remember { mutableStateOf(false) }
+    var roadRouteInfo by remember { mutableStateOf<RoadRouteInfo?>(null) }
+    var roadRouteLoading by remember { mutableStateOf(false) }
+    var roadRouteError by remember { mutableStateOf<String?>(null) }
+    val demoPilots = remember(uiState.origin) {
+        if (BuildConfig.DEBUG) DemoPilotFleet.nearby(uiState.origin) else emptyList()
+    }
 
     BackHandler(enabled = isMapExpanded) {
         isMapExpanded = false
@@ -606,6 +617,9 @@ fun RequestRideScreen(
                             viewModel = viewModel,
                             currentMapStyle = currentMapStyle,
                             onMapStyleSelected = { currentMapStyle = it },
+                            onRoadRouteChanged = { roadRouteInfo = it },
+                            onRoadRouteLoadingChanged = { roadRouteLoading = it },
+                            onRoadRouteErrorChanged = { roadRouteError = it },
                             isExpanded = false,
                             onExpandToggle = { isMapExpanded = true },
                             modifier = Modifier
@@ -630,6 +644,39 @@ fun RequestRideScreen(
                                 fontWeight = FontWeight.Bold,
                                 color = RacingYellow500
                             )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        RoadGuidanceCard(
+                            route = roadRouteInfo,
+                            isLoading = roadRouteLoading,
+                            error = roadRouteError
+                        )
+                        if (BuildConfig.DEBUG) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                onClick = { showDemoPilotSimulation = true },
+                                enabled = demoPilots.isNotEmpty() &&
+                                    uiState.destination.tieneCoordenadas,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("demo_route_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Asphalt800,
+                                    contentColor = RacingYellow500
+                                )
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "Simular recorrido DEMO",
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Prueba local · no solicita un viaje real",
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -808,6 +855,9 @@ fun RequestRideScreen(
                 viewModel = viewModel,
                 currentMapStyle = currentMapStyle,
                 onMapStyleSelected = { currentMapStyle = it },
+                onRoadRouteChanged = { roadRouteInfo = it },
+                onRoadRouteLoadingChanged = { roadRouteLoading = it },
+                onRoadRouteErrorChanged = { roadRouteError = it },
                 isExpanded = true,
                 onExpandToggle = { isMapExpanded = false },
                 enableDestinationSelection = true,
@@ -842,6 +892,15 @@ fun RequestRideScreen(
             dismissButton = {
                 TextButton(onClick = { showSaveFavoriteDialog = false }) { Text("Cancelar") }
             }
+        )
+    }
+
+    if (showDemoPilotSimulation && BuildConfig.DEBUG) {
+        DemoPilotSimulationDialog(
+            uiState = uiState,
+            viewModel = viewModel,
+            pilots = demoPilots,
+            onDismiss = { showDemoPilotSimulation = false }
         )
     }
 }

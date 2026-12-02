@@ -73,10 +73,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.llegate.model.ActiveTrip
 import com.llegate.model.DriverProfile
 import com.llegate.model.LocationPoint
+import com.llegate.model.RoadRouteInfo
 import com.llegate.model.TripStep
 import com.llegate.services.DriverLocationService
 import com.llegate.ui.components.LlegateMapStyle
 import com.llegate.ui.components.NativeRideMapView
+import com.llegate.ui.components.RoadGuidanceCard
 import com.llegate.ui.components.SpeedStripes
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt800
@@ -109,6 +111,9 @@ fun TripActiveScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var isMapExpanded by remember(trip?.viajeId) { mutableStateOf(false) }
     var currentMapStyle by remember(trip?.viajeId) { mutableStateOf(LlegateMapStyle.DARK) }
+    var tripRoadRoute by remember(trip?.viajeId) { mutableStateOf<RoadRouteInfo?>(null) }
+    var tripRoadRouteLoading by remember(trip?.viajeId) { mutableStateOf(false) }
+    var tripRoadRouteError by remember(trip?.viajeId) { mutableStateOf<String?>(null) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -269,20 +274,30 @@ fun TripActiveScreen(
             if (!isMapExpanded) {
                 item(key = "trip_route_map") {
                     if (hasMapRoute) {
-                        NativeRideMapView(
-                            uiState = uiState.copy(origin = mapOrigin, destination = trip.destination),
-                            viewModel = viewModel,
-                            currentMapStyle = currentMapStyle,
-                            onMapStyleSelected = { currentMapStyle = it },
-                            isExpanded = false,
-                            onExpandToggle = { isMapExpanded = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(280.dp),
-                            enableDestinationSelection = false,
-                            followUserLocation = uiState.isDriverMode,
-                            driverLocation = driverMapLocation
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            NativeRideMapView(
+                                uiState = uiState.copy(origin = mapOrigin, destination = trip.destination),
+                                viewModel = viewModel,
+                                currentMapStyle = currentMapStyle,
+                                onMapStyleSelected = { currentMapStyle = it },
+                                isExpanded = false,
+                                onExpandToggle = { isMapExpanded = true },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(280.dp),
+                                enableDestinationSelection = false,
+                                followUserLocation = uiState.isDriverMode,
+                                driverLocation = driverMapLocation,
+                                onRoadRouteChanged = { tripRoadRoute = it },
+                                onRoadRouteLoadingChanged = { tripRoadRouteLoading = it },
+                                onRoadRouteErrorChanged = { tripRoadRouteError = it }
+                            )
+                            RoadGuidanceCard(
+                                route = tripRoadRoute,
+                                isLoading = tripRoadRouteLoading,
+                                error = tripRoadRouteError
+                            )
+                        }
                     } else {
                         TripRouteCard(trip)
                     }
@@ -333,6 +348,9 @@ fun TripActiveScreen(
                 enableDestinationSelection = false,
                 followUserLocation = uiState.isDriverMode,
                 driverLocation = driverMapLocation,
+                onRoadRouteChanged = { tripRoadRoute = it },
+                onRoadRouteLoadingChanged = { tripRoadRouteLoading = it },
+                onRoadRouteErrorChanged = { tripRoadRouteError = it },
                 modifier = Modifier.fillMaxSize()
             )
         }

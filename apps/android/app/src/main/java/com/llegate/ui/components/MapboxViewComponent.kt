@@ -37,9 +37,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.llegate.R
+import com.llegate.data.route.parseOsrmGuidanceSteps
 import com.llegate.model.DemoPilot
 import com.llegate.model.GpsLocation
 import com.llegate.model.LocationPoint
+import com.llegate.model.RoadGuidanceStep
+import com.llegate.model.RoadRouteInfo
 import com.llegate.model.ServiceType
 import com.llegate.ui.theme.Asphalt900
 import com.llegate.ui.theme.RacingYellow500
@@ -87,6 +90,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
+import kotlin.math.ceil
 
 private const val ROUTE_SOURCE_ID = "llegate-route-source"
 private const val ROUTE_LAYER_ID = "llegate-route-layer"
@@ -106,9 +110,25 @@ private val routeHttpClient = OkHttpClient.Builder()
 private data class RoadRoute(
     val points: List<Point>,
     val distanceKm: Double,
+    val durationMinutes: Int,
+    val instructions: List<RoadGuidanceStep>,
     val origin: Point,
     val destination: Point
-)
+) {
+    fun asRouteInfo() = RoadRouteInfo(
+        points = points.map { point ->
+            LocationPoint(
+                title = "Punto de ruta",
+                subtitle = "",
+                lat = point.latitude(),
+                lng = point.longitude()
+            )
+        },
+        distanceKm = distanceKm,
+        durationMinutes = durationMinutes,
+        steps = instructions
+    )
+}
 
 fun updateMapboxRoute(
     mapboxMap: MapboxMap,
@@ -238,7 +258,7 @@ private suspend fun requestRoadRoute(origin: Point, destination: Point): RoadRou
     suspendCancellableCoroutine { continuation ->
         val url = "https://router.project-osrm.org/route/v1/driving/" +
             "${origin.longitude()},${origin.latitude()};" +
-            "${destination.longitude()},${destination.latitude()}?overview=full&geometries=geojson&steps=false"
+            "${destination.longitude()},${destination.latitude()}?overview=full&geometries=geojson&steps=true"
         val request = Request.Builder().url(url).get().build()
         val call = routeHttpClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
@@ -258,6 +278,10 @@ private suspend fun requestRoadRoute(origin: Point, destination: Point): RoadRou
                             .optJSONObject(0)
                             ?: throw IllegalStateException("OSRM no encontró una ruta vial.")
                         val distanceKm = route.getDouble("distance") / 1000.0
+                        val durationMinutes = ceil(route.getDouble("duration") / 60.0)
+                            .toInt()
+                            .coerceAtLeast(1)
+                        val instructions = parseOsrmGuidanceSteps(route)
                         val coordinates = route.getJSONObject("geometry").getJSONArray("coordinates")
                         val points = List(coordinates.length()) { index ->
                             val coordinate = coordinates.getJSONArray(index)
@@ -273,7 +297,14 @@ private suspend fun requestRoadRoute(origin: Point, destination: Point): RoadRou
                         if (points.size < 2 || !distanceKm.isFinite() || distanceKm <= 0.0) {
                             throw IllegalStateException("OSRM devolvió una ruta vacía o inválida.")
                         }
-                        RoadRoute(points, distanceKm, origin, destination)
+                        RoadRoute(
+                            points = points,
+                            distanceKm = distanceKm,
+                            durationMinutes = durationMinutes,
+                            instructions = instructions,
+                            origin = origin,
+                            destination = destination
+                        )
                     }
                     if (continuation.isActive) continuation.resume(routeResult)
                 } catch (failure: IOException) {
@@ -295,6 +326,9 @@ fun MapboxDarkMapScreen(
     selectedDestination: LocationPoint? = null,
     onMapCenterChanged: (Point) -> Unit = {},
     onRouteDistanceChanged: (Double?) -> Unit = {},
+    onRoadRouteChanged: (RoadRouteInfo?) -> Unit = {},
+    onRoadRouteLoadingChanged: (Boolean) -> Unit = {},
+    onRoadRouteErrorChanged: (String?) -> Unit = {},
     fitRouteRequest: Int = 0,
     zoomInRequest: Int = 0,
     zoomOutRequest: Int = 0,
@@ -323,6 +357,7 @@ fun MapboxDarkMapScreen(
     var isStyleLoading by remember { mutableStateOf(false) }
     var mapboxLoadingError by remember { mutableStateOf(accessToken.isBlank()) }
     var mapboxTileError by remember { mutableStateOf(false) }
+    var satelliteFallbackNotice by remember { mutableStateOf(false) }
     var styleRetryRequest by remember { mutableStateOf(0) }
     var roadRoute by remember { mutableStateOf<RoadRoute?>(null) }
     var isRouteLoading by remember { mutableStateOf(false) }
@@ -330,6 +365,10 @@ fun MapboxDarkMapScreen(
     val mapViewState = remember { mutableStateOf<MapView?>(null) }
     val currentOnMapCenterChanged by rememberUpdatedState(onMapCenterChanged)
     val currentOnRouteDistanceChanged by rememberUpdatedState(onRouteDistanceChanged)
+    val currentOnRoadRouteChanged by rememberUpdatedState(onRoadRouteChanged)
+    val currentOnRoadRouteLoadingChanged by rememberUpdatedState(onRoadRouteLoadingChanged)
+    val currentOnRoadRouteErrorChanged by rememberUpdatedState(onRoadRouteErrorChanged)
+    val currentOnFallbackToStreets by rememberUpdatedState(onFallbackToStreets)
     val currentOnUserMovedMap by rememberUpdatedState(onUserMovedMap)
     val latestMapStyle by rememberUpdatedState(currentMapStyle)
     val latestOrigin by rememberUpdatedState(origin)
@@ -422,7 +461,7 @@ fun MapboxDarkMapScreen(
             }
         }
 
-        if (isStyleLoaded && mapboxTileError) {
+        if ((isStyleLoaded && mapboxTileError) || satelliteFallbackNotice) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -434,15 +473,22 @@ fun MapboxDarkMapScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
                     Text(
-                        text = "No cargaron algunas imágenes del mapa.",
+                        text = if (satelliteFallbackNotice) {
+                            "Mapbox no entregó imágenes satelitales; volvimos a Calles."
+                        } else {
+                            "No cargaron imágenes del mapa. Revisa conexión o límite de Mapbox."
+                        },
                         color = Stone100,
                         fontSize = 12.sp
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { styleRetryRequest += 1 }) {
-                            Text("Reintentar")
+                        if (!satelliteFallbackNotice) {
+                            TextButton(onClick = { styleRetryRequest += 1 }) {
+                                Text("Reintentar")
+                            }
                         }
-                        if (currentMapStyle == LlegateMapStyle.SATELLITE &&
+                        if (!satelliteFallbackNotice &&
+                            currentMapStyle == LlegateMapStyle.SATELLITE &&
                             onFallbackToStreets != null
                         ) {
                             TextButton(onClick = onFallbackToStreets) {
@@ -456,6 +502,26 @@ fun MapboxDarkMapScreen(
     }
 
     val mapView = mapViewState.value
+
+    LaunchedEffect(mapView, currentMapStyle, mapboxTileError) {
+        if (mapView == null || !mapboxTileError ||
+            currentMapStyle != LlegateMapStyle.SATELLITE ||
+            currentOnFallbackToStreets == null
+        ) {
+            return@LaunchedEffect
+        }
+        delay(1_500L)
+        if (mapboxTileError && latestMapStyle == LlegateMapStyle.SATELLITE) {
+            satelliteFallbackNotice = true
+            currentOnFallbackToStreets?.invoke()
+        }
+    }
+
+    LaunchedEffect(satelliteFallbackNotice) {
+        if (!satelliteFallbackNotice) return@LaunchedEffect
+        delay(6_000L)
+        satelliteFallbackNotice = false
+    }
 
     DisposableEffect(mapView, lifecycleOwner) {
         if (mapView == null) {
@@ -606,6 +672,9 @@ fun MapboxDarkMapScreen(
             isRouteLoading = false
             setMapboxRoutePoints(mapView.mapboxMap, emptyList())
             currentOnRouteDistanceChanged(null)
+            currentOnRoadRouteChanged(null)
+            currentOnRoadRouteLoadingChanged(false)
+            currentOnRoadRouteErrorChanged(null)
             return@LaunchedEffect
         }
 
@@ -615,6 +684,9 @@ fun MapboxDarkMapScreen(
         isRouteLoading = true
         if (isStyleLoaded) setMapboxRoutePoints(mapView.mapboxMap, emptyList())
         currentOnRouteDistanceChanged(null)
+        currentOnRoadRouteChanged(null)
+        currentOnRoadRouteLoadingChanged(true)
+        currentOnRoadRouteErrorChanged(null)
 
         try {
             delay(300)
@@ -622,14 +694,25 @@ fun MapboxDarkMapScreen(
             roadRoute = route
             isRouteLoading = false
             currentOnRouteDistanceChanged(route.distanceKm)
+            currentOnRoadRouteChanged(route.asRouteInfo())
+            currentOnRoadRouteLoadingChanged(false)
         } catch (failure: IOException) {
             isRouteLoading = false
+            currentOnRoadRouteChanged(null)
+            currentOnRoadRouteLoadingChanged(false)
+            currentOnRoadRouteErrorChanged(failure.message)
             Log.w("MapboxView", "No se pudo obtener la geometría vial de OSRM.", failure)
         } catch (failure: JSONException) {
             isRouteLoading = false
+            currentOnRoadRouteChanged(null)
+            currentOnRoadRouteLoadingChanged(false)
+            currentOnRoadRouteErrorChanged("OSRM devolvió una ruta inválida.")
             Log.w("MapboxView", "OSRM devolvió una ruta inválida.", failure)
         } catch (failure: IllegalStateException) {
             isRouteLoading = false
+            currentOnRoadRouteChanged(null)
+            currentOnRoadRouteLoadingChanged(false)
+            currentOnRoadRouteErrorChanged("OSRM devolvió datos de ruta inválidos.")
             Log.w("MapboxView", "OSRM devolvió datos de ruta inválidos.", failure)
         }
     }

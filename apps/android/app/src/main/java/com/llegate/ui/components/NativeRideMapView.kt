@@ -36,7 +36,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.llegate.model.DemoPilot
 import com.llegate.model.LocationPoint
+import com.llegate.model.RoadRouteInfo
 import com.llegate.ui.theme.Asphalt700
 import com.llegate.ui.theme.Asphalt900
 import com.llegate.ui.theme.Asphalt950
@@ -64,7 +66,14 @@ fun NativeRideMapView(
     onExpandToggle: (() -> Unit)? = null,
     enableDestinationSelection: Boolean = true,
     followUserLocation: Boolean = false,
-    driverLocation: LocationPoint? = null
+    driverLocation: LocationPoint? = null,
+    demoPilots: List<DemoPilot> = emptyList(),
+    onRouteDistanceChanged: (Double?) -> Unit = {
+        viewModel.updateRoadRouteDistance(it)
+    },
+    onRoadRouteChanged: (RoadRouteInfo?) -> Unit = {},
+    onRoadRouteLoadingChanged: (Boolean) -> Unit = {},
+    onRoadRouteErrorChanged: (String?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val origin = uiState.origin
@@ -127,7 +136,10 @@ fun NativeRideMapView(
                     viewModel.updateDestinationFromMap(context, point.latitude(), point.longitude())
                 }
             },
-            onRouteDistanceChanged = viewModel::updateRoadRouteDistance,
+            onRouteDistanceChanged = onRouteDistanceChanged,
+            onRoadRouteChanged = onRoadRouteChanged,
+            onRoadRouteLoadingChanged = onRoadRouteLoadingChanged,
+            onRoadRouteErrorChanged = onRoadRouteErrorChanged,
             fitRouteRequest = fitRouteRequest,
             zoomInRequest = zoomInRequest,
             zoomOutRequest = zoomOutRequest,
@@ -136,6 +148,7 @@ fun NativeRideMapView(
             onUserMovedMap = { isFollowing = false },
             enableDestinationSelection = enableDestinationSelection,
             driverLocation = driverLocation,
+            demoPilots = demoPilots,
             onFallbackToStreets = { onMapStyleSelected(LlegateMapStyle.STREETS) }
         )
 
