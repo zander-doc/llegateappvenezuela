@@ -634,7 +634,7 @@ fun HomeScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "ETA simulada: ${pilot.etaMinutes} min · no se enviará una solicitud real",
+                                        text = "ETA ficticia: ${pilot.etaMinutes} min · no es una oferta real",
                                         color = Stone400,
                                         fontSize = 11.sp
                                     )
