@@ -48,6 +48,7 @@ import com.llegate.ui.theme.Stone100
 import com.llegate.ui.theme.Stone300
 import com.llegate.ui.theme.Stone400
 import com.llegate.viewmodel.LlegateUiState
+import com.llegate.app.BuildConfig
 import com.llegate.viewmodel.LlegateViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -195,6 +196,19 @@ fun ProfileScreen(uiState: LlegateUiState, viewModel: LlegateViewModel) {
               }
             }
           }
+        }
+      }
+      item {
+        Column(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+          Text(
+            text = "Llégate v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · ${BuildConfig.GIT_SHA}",
+            color = Stone400,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Medium
+          )
         }
       }
     }

@@ -1,4 +1,4 @@
-package com.llegate.viewmodel
+﻿package com.llegate.viewmodel
 
 import android.annotation.SuppressLint
 import android.Manifest
@@ -140,10 +140,10 @@ data class LlegateUiState(
                     name = "Maracay",
                     municipalityOrZone = "Municipio Girardot • Capital de Aragua",
                     points = listOf(
-                        LocationPoint("CC Parque Aragua", "Av. Bolívar Este, Maracay", 10.2458, -67.5855, stateName = "Aragua", cityName = "Villa de Cura"),
-                        LocationPoint("Las Delicias / CC Las Américas", "Av. Las Delicias, Maracay", 10.2612, -67.5991, stateName = "Aragua", cityName = "Villa de Cura"),
-                        LocationPoint("Terminal Central de Maracay", "Av. Constitución, Rutas Interurbanas", 10.2425, -67.5950, stateName = "Aragua", cityName = "Villa de Cura"),
-                        LocationPoint("Plaza Bolívar de Maracay", "Av. Miranda con Bolívar", 10.2480, -67.6000, stateName = "Aragua", cityName = "Villa de Cura")
+                        LocationPoint("CC Parque Aragua", "Av. Bolívar Este, Maracay", 10.2458, -67.5855, stateName = "Aragua", cityName = "Maracay"),
+                        LocationPoint("Las Delicias / CC Las Américas", "Av. Las Delicias, Maracay", 10.2612, -67.5991, stateName = "Aragua", cityName = "Maracay"),
+                        LocationPoint("Terminal Central de Maracay", "Av. Constitución, Rutas Interurbanas", 10.2425, -67.5950, stateName = "Aragua", cityName = "Maracay"),
+                        LocationPoint("Plaza Bolívar de Maracay", "Av. Miranda con Bolívar", 10.2480, -67.6000, stateName = "Aragua", cityName = "Maracay")
                     )
                 ),
                 CityInfo(
@@ -207,15 +207,15 @@ data class LlegateUiState(
                 )
             ),
             popularPoints = listOf(
-                LocationPoint("CC Parque Aragua", "Av. Bolívar Este, Maracay", 10.2458, -67.5855, stateName = "Aragua", cityName = "Villa de Cura"),
-                LocationPoint("Las Delicias / CC Las Américas", "Av. Las Delicias, Maracay", 10.2612, -67.5991, stateName = "Aragua", cityName = "Villa de Cura"),
+                LocationPoint("CC Parque Aragua", "Av. Bolívar Este, Maracay", 10.2458, -67.5855, stateName = "Aragua", cityName = "Maracay"),
+                LocationPoint("Las Delicias / CC Las Américas", "Av. Las Delicias, Maracay", 10.2612, -67.5991, stateName = "Aragua", cityName = "Maracay"),
                 LocationPoint("Centro de Cagua", "Plaza Sucre / Carretera Nacional", 10.1873, -67.4589, stateName = "Aragua", cityName = "Cagua"),
                 LocationPoint("Turmero Casco Central", "Plaza Mariño / Calle Bolívar", 10.2289, -67.4735, stateName = "Aragua", cityName = "Turmero"),
                 LocationPoint("La Victoria - Peaje ARC", "Zona Colonial y Comercial", 10.2272, -67.3314, stateName = "Aragua", cityName = "La Victoria"),
                 LocationPoint("Palo Negro - BAEL", "Plaza Bolívar / Base Aérea", 10.1742, -67.5503, stateName = "Aragua", cityName = "Palo Negro"),
                 LocationPoint("Villa de Cura", "Puerta del Llano / Calle Comercio", 10.0381, -67.4897, stateName = "Aragua", cityName = "Villa de Cura"),
                 LocationPoint("El Limón - MBI", "Av. Universidad / Entrada a Ocumare", 10.2785, -67.6322, stateName = "Aragua", cityName = "El Limón"),
-                LocationPoint("Terminal Central de Maracay", "Av. Constitución, Rutas Interurbanas", 10.2425, -67.5950, stateName = "Aragua", cityName = "Villa de Cura"),
+                LocationPoint("Terminal Central de Maracay", "Av. Constitución, Rutas Interurbanas", 10.2425, -67.5950, stateName = "Aragua", cityName = "Maracay"),
                 LocationPoint("Bahía de Cata / El Playón", "Costa de Aragua", 10.4936, -67.7428, stateName = "Aragua", cityName = "Ocumare de la Costa"),
                 LocationPoint("Choroní / Playa Grande", "Pueblo y Costa de Aragua", 10.5050, -67.6150, stateName = "Aragua", cityName = "Choroní")
             )

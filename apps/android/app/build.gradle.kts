@@ -1,9 +1,11 @@
-import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
 }
+
+import java.util.Properties
+
 
 val llegateVersionCode = (project.findProperty("LLEGATE_VERSION_CODE")
   ?: throw GradleException("Missing LLEGATE_VERSION_CODE in gradle.properties"))
@@ -20,6 +22,11 @@ val localProperties = localPropertiesText?.let { text ->
 val mapboxAccessToken = providers.gradleProperty("MAPBOX_ACCESS_TOKEN")
   .orElse(providers.environmentVariable("MAPBOX_ACCESS_TOKEN"))
   .orElse(localProperties?.getProperty("MAPBOX_ACCESS_TOKEN").orEmpty())
+
+val gitShaOutput = providers.exec {
+    commandLine("git", "rev-parse", "--short", "HEAD")
+}
+val gitShaValue = gitShaOutput.getStdout().trim().takeIf { it.isNotEmpty() } ?: "dev"
 
 val keystorePropertiesText = providers.fileContents(
   rootProject.layout.projectDirectory.file("keystore.properties")
@@ -41,6 +48,7 @@ android {
     versionCode = llegateVersionCode
     versionName = llegateVersionName
     resValue("string", "mapbox_access_token", mapboxAccessToken.get())
+    buildConfigField("String", "GIT_SHA", "\"$gitShaValue\"")
   }
 
   if (keystoreProperties != null) {
